@@ -7,7 +7,7 @@ Dieses Dokument beschreibt die Architektur, Konventionen und Entwicklungsrichtli
 FileMover ist eine in Rust geschriebene Windows-Hintergrundanwendung zur automatisierten Organisation von Dateiverzeichnissen. Das Projekt besteht aus einer Bibliothek mit der gesamten Logik und einem Binary mit der Oberfläche.
 
 * **Hauptprozess (`src/main.rs`):** Installiert den Panic-Hook für das Crash-Log `filemover_crash.log` und startet die Oberfläche. DPI-Awareness, visuelle Stile und Versionsinformationen stammen aus dem eingebetteten Manifest, das `build.rs` zusammen mit dem Icon einbindet.
-* **Benutzeroberfläche (`src/gui.rs`):** Natives Win32-Fenster mit `native-windows-gui`, System-Tray-Icon mit Kontextmenü, sicherem Regel-Bearbeitungsmodus und manueller Positionierung der Controls in `layout`. Hintergrund-Threads melden sich über einen Kanal und ein `Notice` beim UI-Thread, der als einziger Controls anfasst.
+* **Benutzeroberfläche (`src/gui.rs`):** Natives Win32-Fenster mit `native-windows-gui`, System-Tray-Icon mit Kontextmenü, sicherem Regel-Bearbeitungsmodus und manueller Positionierung der Controls in `layout`. Gruppenrahmen, Spin-Buttons, das farbige RichEdit-Log und die farbige Statuszeile entstehen als `RawControl` direkt über die Windows-API. Farbige Buttons zeichnet `draw_colored_button` über `NM_CUSTOMDRAW`. Hintergrund-Threads melden sich über einen Kanal und ein `Notice` beim UI-Thread, der als einziger Controls anfasst.
 * **Anwendungskern (`src/app.rs`):** `FileMoverApp` validiert Regeln, hält sie mit der Konfiguration synchron und führt manuelle Verschiebevorgänge sowie Testläufe aus.
 * **Konfiguration (`src/config.rs`):** Das Trait `ConfigStore` kapselt die Ablage. `RegistryStore` schreibt unter `HKCU\Software\FileMover\Config` und verwaltet den Autostart unter `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. Das Werteformat entspricht der früheren Python-Version, damit bestehende Installationen ihre Regeln behalten. `MemoryStore` ist die isolierte Ablage für Tests.
 * **Dateiverwaltung (`src/file_manager.rs`):**
@@ -23,7 +23,7 @@ Die Umgebungsvariable `FILEMOVER_PROFILE` lenkt Konfiguration und Autostart-Eint
 ## Qualitätsstandards
 
 * **Stilrichtlinien für Texte:** 
-  * Keine dekorativen Emojis vor Menüs oder Überschriften.
+  * Keine dekorativen Emojis in Dokumentation, Menüs oder Meldungsdialogen. Die Symbole vor Gruppentiteln, Buttons, Statuszeile und Log-Zeilen des Hauptfensters sind ausdrücklich gewollt.
   * Keine Gedankenstriche im Fließtext.
   * Keine Wortpaare mit Kaufmanns-Und.
   * Keine Einschübe in Klammern.

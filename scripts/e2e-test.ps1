@@ -223,7 +223,9 @@ function Get-Control($Window, [string]$ClassName) {
 }
 
 function Find-Button($Window, [string]$Name) {
-    $button = Get-Controls $Window "Button" | Where-Object { [FileMoverWin32]::GetText($_) -eq $Name } |
+    # Buttons may carry a leading symbol in front of their name
+    $button = Get-Controls $Window "Button" |
+        Where-Object { ([FileMoverWin32]::GetText($_) -replace '^[^A-Za-z]+', '') -eq $Name } |
         Select-Object -First 1
     if (-not $button) { throw "Button '$Name' not found" }
     return $button
@@ -236,7 +238,7 @@ function Invoke-Button($Window, [string]$Name) {
 function Set-Text($Control, [string]$Text) { [FileMoverWin32]::SetText($Control, $Text) }
 function Get-Text($Control) { return [FileMoverWin32]::GetText($Control) }
 function Get-RuleItems($Window) { return @([FileMoverWin32]::ListItems((Get-Control $Window "ListBox"))) }
-function Get-StatusText($Window) { return Get-Text (Get-Control $Window "msctls_statusbar32") }
+function Get-StatusText($Window) { return Get-Text (Get-Controls $Window "Static" | Select-Object -Last 1) }
 
 try {
     New-Item -ItemType Directory -Force -Path $source, $target | Out-Null
@@ -250,7 +252,8 @@ try {
     Assert-That ((Get-Text $window) -eq "FileMover") "window title is FileMover"
 
     # Edit controls sorted from top to bottom: the rule form, the wait time and the activity log
-    $sourceInput, $targetInput, $extensionsInput, $delayInput, $logBox = Get-Controls $window "Edit"
+    $sourceInput, $targetInput, $extensionsInput, $delayInput = Get-Controls $window "Edit"
+    $logBox = Get-Control $window "RICHEDIT50W"
     Assert-That ((Get-Text $delayInput) -eq "5") "default wait time is 5 minutes"
 
     Write-Host "Rule validation"
@@ -293,6 +296,9 @@ try {
     Assert-That ((Get-Content (Join-Path $target "invoice (1).pdf")) -eq "pdf") "name collision gets an index"
     Assert-That ((Get-Content (Join-Path $target "invoice.pdf")) -eq "already there") "existing target file is kept"
     Assert-That (Test-Path (Join-Path $source "notes.txt")) "non-matching file stays"
+    $logLines = @((Get-Text $logBox) -split "\r?\n" | Where-Object { $_ })
+    Assert-That (@($logLines | Where-Object { $_ -match "^=== .* ===$" }).Count -eq 4) "every log message has its own line"
+    Assert-That (@($logLines | Where-Object { $_ -match "^\S+ Moved" }).Count -eq 2) "moved files are marked in the log"
     Assert-That (Wait-Until { [FileMoverWin32]::IsWindowEnabled((Find-Button $window "Move Now")) }) "Move Now button is enabled again"
 
     Write-Host "Editing a rule"

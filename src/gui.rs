@@ -10,34 +10,164 @@ use std::thread;
 use filemover::{is_same_folder, FileMoverApp, LogFn, RegistryStore};
 use native_windows_gui as nwg;
 use winapi::shared::minwindef::{LPARAM, LRESULT};
-use winapi::shared::windef::{HWND, RECT};
+use winapi::shared::windef::{HBRUSH, HDC, HWND, RECT};
 use winapi::um::commctrl::{
-    CDDS_PREPAINT, CDIS_FOCUS, CDIS_HOT, CDIS_SELECTED, CDRF_SKIPDEFAULT, NMCUSTOMDRAW,
-    NM_CUSTOMDRAW,
+    CDDS_PREPAINT, CDIS_DISABLED, CDIS_FOCUS, CDIS_HOT, CDIS_SELECTED, CDRF_SKIPDEFAULT,
+    NMCUSTOMDRAW, NM_CUSTOMDRAW, UDM_SETBUDDY, UDM_SETRANGE32, UDS_ARROWKEYS, UDS_NOTHOUSANDS,
+    UDS_SETBUDDYINT,
 };
+use winapi::um::libloaderapi::LoadLibraryW;
 use winapi::um::wingdi::{
-    CreateSolidBrush, DeleteObject, SelectObject, SetBkMode, SetTextColor, RGB, TRANSPARENT,
+    CreateSolidBrush, DeleteObject, SelectObject, SetBkColor, SetBkMode, SetTextColor, RGB,
+    TRANSPARENT,
 };
 use winapi::um::winuser::{
-    CreateWindowExW, DrawFocusRect, DrawTextW, FillRect, FrameRect, GetWindowLongPtrW, InflateRect,
-    RedrawWindow, RegisterWindowMessageW, SendMessageW, SetForegroundWindow, SetWindowLongPtrW,
-    SetWindowPos, SetWindowTextW, BS_GROUPBOX, DT_CENTER, DT_SINGLELINE, DT_VCENTER, EM_REPLACESEL,
-    EM_SETSEL, GWL_STYLE, HWND_BOTTOM, NMHDR, RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WM_GETFONT, WM_NOTIFY, WM_SETFONT,
-    WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_VISIBLE,
+    CreateWindowExW, DrawFocusRect, DrawTextW, FillRect, FrameRect, GetSysColor, GetSysColorBrush,
+    GetWindowLongPtrW, GetWindowTextW, InflateRect, RedrawWindow, RegisterWindowMessageW,
+    SendMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SetWindowTextW,
+    BS_GROUPBOX, COLOR_BTNFACE, DT_CENTER, DT_SINGLELINE, DT_VCENTER, EC_LEFTMARGIN,
+    EC_RIGHTMARGIN, EM_LINEFROMCHAR, EM_LINEINDEX, EM_REPLACESEL, EM_SETMARGINS, EM_SETSEL,
+    ES_AUTOVSCROLL, ES_MULTILINE, ES_READONLY, GWL_STYLE, HWND_BOTTOM, NMHDR, RDW_ALLCHILDREN,
+    RDW_ERASE, RDW_INVALIDATE, SB_BOTTOM, SS_CENTERIMAGE, SS_ENDELLIPSIS, SS_NOPREFIX,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WM_CTLCOLORSTATIC, WM_GETFONT,
+    WM_GETTEXTLENGTH, WM_NOTIFY, WM_SETFONT, WM_VSCROLL, WS_CHILD, WS_CLIPCHILDREN,
+    WS_CLIPSIBLINGS, WS_EX_STATICEDGE, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
 
 const WINDOW_SIZE: (i32, i32) = (800, 680);
-const LOG_TRIM_THRESHOLD: u32 = 200_000;
+const LOG_TRIM_THRESHOLD: isize = 200_000;
 // Ids up to 0xFFFF are reserved by native-windows-gui
 const RAW_HANDLER_ID: usize = 0x10001;
+
+// The winapi crate has no bindings for the rich edit control, these follow richedit.h
+const EM_EXLIMITTEXT: u32 = 0x0435;
+const EM_SETCHARFORMAT: u32 = 0x0444;
+const SCF_SELECTION: usize = 1;
+const CFM_BOLD: u32 = 0x0000_0001;
+const CFM_COLOR: u32 = 0x4000_0000;
+const CFE_BOLD: u32 = 0x0000_0001;
+
+#[repr(C)]
+struct CharFormat {
+    size: u32,
+    mask: u32,
+    effects: u32,
+    height: i32,
+    offset: i32,
+    text_color: u32,
+    charset: u8,
+    pitch_and_family: u8,
+    face_name: [u16; 32],
+}
 
 type Rgb = (u8, u8, u8);
 const WHITE: Rgb = (255, 255, 255);
 const BLACK: Rgb = (0, 0, 0);
-const TOGGLE_ON: Rgb = (0x2e, 0x7d, 0x32);
-const TOGGLE_PAUSED: Rgb = (0xc6, 0x28, 0x28);
-const TOGGLE_OFF: Rgb = (0xe0, 0xe0, 0xe0);
+const GREEN: Rgb = (0x2e, 0x7d, 0x32);
+const RED: Rgb = (0xc6, 0x28, 0x28);
+const BLUE: Rgb = (0x19, 0x76, 0xd2);
+const ORANGE: Rgb = (0xe6, 0x51, 0x00);
+const PURPLE: Rgb = (0x6a, 0x1b, 0x9a);
+const NEUTRAL_BUTTON: Rgb = (0xe0, 0xe0, 0xe0);
+const HINT_TEXT: Rgb = (0x66, 0x66, 0x66);
+const LOG_TEXT: Rgb = (0x30, 0x30, 0x30);
+
+fn colorref((r, g, b): Rgb) -> u32 {
+    RGB(r, g, b)
+}
+
+#[derive(Clone, Copy)]
+enum Status {
+    Info,
+    Ok,
+    Warning,
+    Error,
+}
+
+impl Status {
+    fn prefix(self) -> &'static str {
+        match self {
+            Status::Info => "",
+            Status::Ok => "✓ ",
+            Status::Warning => "⚠ ",
+            Status::Error => "❌ ",
+        }
+    }
+
+    fn background(self) -> Rgb {
+        match self {
+            Status::Info => (0xf0, 0xf0, 0xf0),
+            Status::Ok => (0xe8, 0xf5, 0xe9),
+            Status::Warning => (0xff, 0xf3, 0xe0),
+            Status::Error => (0xff, 0xeb, 0xee),
+        }
+    }
+}
+
+struct LogStyle {
+    prefix: &'static str,
+    color: Rgb,
+    bold: bool,
+}
+
+/// The library logs plain text. Symbol and color of a line follow from how the message starts.
+fn log_style(message: &str) -> LogStyle {
+    const STYLES: [(&[&str], &str, Rgb); 6] = [
+        (&["[Dry Run]"], "🧪 ", PURPLE),
+        (&["Error", "Permission error", "Gave up"], "❌ ", RED),
+        (
+            &[
+                "Skipped",
+                "Retry",
+                "Download still",
+                "File no longer exists",
+                "Move operation is already",
+                "Automatic file moving disabled",
+            ],
+            "⚠ ",
+            ORANGE,
+        ),
+        (&["Queued"], "⏳ ", BLUE),
+        (
+            &[
+                "Moved",
+                "Created folder",
+                "Added rule",
+                "Updated rule",
+                "Queue is currently empty",
+                "Automatic file moving enabled",
+                "Autostart enabled",
+                "Wait time updated",
+            ],
+            "✓ ",
+            GREEN,
+        ),
+        (&["Removed rule"], "🗑 ", LOG_TEXT),
+    ];
+
+    if message.starts_with("===") {
+        return LogStyle {
+            prefix: "",
+            color: BLACK,
+            bold: true,
+        };
+    }
+    STYLES
+        .iter()
+        .find(|(starts, _, _)| starts.iter().any(|start| message.starts_with(start)))
+        .map_or(
+            LogStyle {
+                prefix: "",
+                color: LOG_TEXT,
+                bold: false,
+            },
+            |&(_, prefix, color)| LogStyle {
+                prefix,
+                color,
+                bold: false,
+            },
+        )
+}
 
 /// Mixes a color with white for positive amounts and with black for negative ones.
 fn shade((r, g, b): Rgb, amount: i32) -> Rgb {
@@ -75,10 +205,11 @@ struct Controls {
     icon: nwg::Icon,
     tray_icon: nwg::Icon,
     font: nwg::Font,
+    bold_font: nwg::Font,
     hint_font: nwg::Font,
     log_font: nwg::Font,
 
-    rule_group: GroupBox,
+    rule_group: RawControl,
     source_label: nwg::Label,
     source_input: nwg::TextInput,
     source_browse: nwg::Button,
@@ -92,13 +223,14 @@ struct Controls {
     cancel_button: nwg::Button,
     remove_button: nwg::Button,
 
-    list_group: GroupBox,
+    list_group: RawControl,
     rule_list: nwg::ListBox<String>,
     list_hint: nwg::Label,
 
-    settings_group: GroupBox,
-    delay_group: GroupBox,
+    settings_group: RawControl,
+    delay_group: RawControl,
     delay_input: nwg::TextInput,
+    delay_spin: RawControl,
     delay_unit: nwg::Label,
     delay_save: nwg::Button,
     auto_move_button: nwg::Button,
@@ -107,9 +239,9 @@ struct Controls {
     test_run_button: nwg::Button,
     queue_button: nwg::Button,
 
-    log_group: GroupBox,
-    log_box: nwg::TextBox,
-    status_bar: nwg::StatusBar,
+    log_group: RawControl,
+    log_box: RawControl,
+    status_bar: RawControl,
 
     notice: nwg::Notice,
     folder_dialog: nwg::FileDialog,
@@ -128,6 +260,8 @@ struct Gui {
     minimized: Cell<bool>,
     auto_move_on: Cell<bool>,
     autostart_on: Cell<bool>,
+    status: Cell<Status>,
+    status_brushes: [HBRUSH; 4],
 }
 
 pub fn run() -> Result<(), String> {
@@ -155,6 +289,9 @@ pub fn run() -> Result<(), String> {
         minimized: Cell::new(false),
         auto_move_on: Cell::new(true),
         autostart_on: Cell::new(false),
+        status: Cell::new(Status::Ok),
+        status_brushes: [Status::Info, Status::Ok, Status::Warning, Status::Error]
+            .map(|status| unsafe { CreateSolidBrush(colorref(status.background())) }),
     });
 
     gui.apply_tab_order();
@@ -177,14 +314,17 @@ pub fn run() -> Result<(), String> {
     let raw_handler = nwg::bind_raw_event_handler(
         &gui.c.window.handle,
         RAW_HANDLER_ID,
-        move |_hwnd, message, _wparam, lparam| {
+        move |_hwnd, message, wparam, lparam| {
             let gui = weak.upgrade()?;
-            if message == taskbar_created {
-                gui.restore_tray_icon();
-            } else if message == WM_NOTIFY {
-                return gui.draw_toggle_button(lparam);
+            match message {
+                WM_NOTIFY => gui.draw_colored_button(lparam),
+                WM_CTLCOLORSTATIC => gui.color_static(wparam as HDC, lparam as HWND),
+                _ if message == taskbar_created => {
+                    gui.restore_tray_icon();
+                    None
+                }
+                _ => None,
             }
-            None
         },
     )
     .map_err(|e| e.to_string())?;
@@ -219,6 +359,7 @@ fn build_controls(app: &FileMoverApp) -> Result<Controls, nwg::NwgError> {
             .build(out)
     };
     font("Segoe UI", 16, 400, &mut c.font)?;
+    font("Segoe UI", 16, 700, &mut c.bold_font)?;
     font("Segoe UI", 14, 400, &mut c.hint_font)?;
     font("Consolas", 15, 400, &mut c.log_font)?;
 
@@ -236,11 +377,21 @@ fn build_controls(app: &FileMoverApp) -> Result<Controls, nwg::NwgError> {
         let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
         SetWindowLongPtrW(hwnd, GWL_STYLE, style & !(WS_CLIPCHILDREN as isize));
     }
-    c.rule_group = GroupBox::create(&c.window, "Add Rule", &c.font)?;
-    c.list_group = GroupBox::create(&c.window, "Active Rules", &c.font)?;
-    c.settings_group = GroupBox::create(&c.window, "Settings and Actions", &c.font)?;
-    c.delay_group = GroupBox::create(&c.window, "Wait Time", &c.font)?;
-    c.log_group = GroupBox::create(&c.window, "Activity Log", &c.font)?;
+    let group = |text: &str| {
+        RawControl::create(
+            &c.window,
+            "BUTTON",
+            text,
+            WS_CLIPSIBLINGS | BS_GROUPBOX,
+            0,
+            &c.bold_font,
+        )
+    };
+    c.rule_group = group(RULE_GROUP_TITLE)?;
+    c.list_group = group("📋 Active Rules")?;
+    c.settings_group = group("⚙️ Settings and Actions")?;
+    c.delay_group = group("⏳ Wait Time")?;
+    c.log_group = group("📝 Activity Log")?;
 
     let label = |text: &str, font: &nwg::Font, out: &mut nwg::Label| {
         nwg::Label::builder()
@@ -258,7 +409,7 @@ fn build_controls(app: &FileMoverApp) -> Result<Controls, nwg::NwgError> {
         &mut c.extensions_hint,
     )?;
     label(
-        "Tip: Double click a rule to edit its configuration safely.",
+        "💡 Tip: Double click a rule to edit its configuration safely.",
         &c.hint_font,
         &mut c.list_hint,
     )?;
@@ -286,24 +437,42 @@ fn build_controls(app: &FileMoverApp) -> Result<Controls, nwg::NwgError> {
         )
         .build(&mut c.delay_input)?;
 
-    let button = |text: &str, out: &mut nwg::Button| {
+    c.delay_spin = RawControl::create(
+        &c.window,
+        "msctls_updown32",
+        "",
+        UDS_SETBUDDYINT | UDS_ARROWKEYS | UDS_NOTHOUSANDS,
+        0,
+        &c.font,
+    )?;
+    unsafe {
+        SendMessageW(c.delay_spin.hwnd(), UDM_SETRANGE32, 1, 60);
+        SendMessageW(
+            c.delay_spin.hwnd(),
+            UDM_SETBUDDY,
+            hwnd_of(&c.delay_input.handle) as usize,
+            0,
+        );
+    }
+
+    let button = |text: &str, font: &nwg::Font, out: &mut nwg::Button| {
         nwg::Button::builder()
             .parent(&c.window)
             .text(text)
-            .font(Some(&c.font))
+            .font(Some(font))
             .build(out)
     };
-    button("Browse...", &mut c.source_browse)?;
-    button("Browse...", &mut c.target_browse)?;
-    button("Add Rule", &mut c.add_button)?;
-    button("Cancel", &mut c.cancel_button)?;
-    button("Remove Selected", &mut c.remove_button)?;
-    button("Save", &mut c.delay_save)?;
-    button("AutoMove: ON", &mut c.auto_move_button)?;
-    button("Autostart: OFF", &mut c.autostart_button)?;
-    button("Move Now", &mut c.move_now_button)?;
-    button("Test Run", &mut c.test_run_button)?;
-    button("Show Waiting Files", &mut c.queue_button)?;
+    button("Browse...", &c.font, &mut c.source_browse)?;
+    button("Browse...", &c.font, &mut c.target_browse)?;
+    button("Add Rule", &c.bold_font, &mut c.add_button)?;
+    button("Cancel", &c.font, &mut c.cancel_button)?;
+    button("Remove Selected", &c.font, &mut c.remove_button)?;
+    button("Save", &c.bold_font, &mut c.delay_save)?;
+    button("🟢 AutoMove: ON", &c.bold_font, &mut c.auto_move_button)?;
+    button("Autostart: OFF", &c.font, &mut c.autostart_button)?;
+    button("🚀 Move Now", &c.bold_font, &mut c.move_now_button)?;
+    button("🧪 Test Run", &c.bold_font, &mut c.test_run_button)?;
+    button("📊 Show Waiting Files", &c.font, &mut c.queue_button)?;
     c.cancel_button.set_visible(false);
 
     nwg::ListBox::builder()
@@ -311,27 +480,41 @@ fn build_controls(app: &FileMoverApp) -> Result<Controls, nwg::NwgError> {
         .font(Some(&c.font))
         .build(&mut c.rule_list)?;
 
-    nwg::TextBox::builder()
-        .parent(&c.window)
-        .font(Some(&c.log_font))
-        .readonly(true)
-        .limit(4_000_000)
-        .flags(
-            nwg::TextBoxFlags::VISIBLE
-                | nwg::TextBoxFlags::VSCROLL
-                | nwg::TextBoxFlags::AUTOVSCROLL
-                | nwg::TextBoxFlags::TAB_STOP,
-        )
-        .build(&mut c.log_box)?;
+    // The rich edit class only exists once its library is loaded
+    unsafe {
+        LoadLibraryW(wide("Msftedit.dll").as_ptr());
+    }
+    c.log_box = RawControl::create(
+        &c.window,
+        "RICHEDIT50W",
+        "",
+        WS_VSCROLL | WS_TABSTOP | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL,
+        WS_EX_STATICEDGE,
+        &c.log_font,
+    )?;
+    unsafe {
+        let margin = (6.0 * nwg::scale_factor()) as isize;
+        SendMessageW(c.log_box.hwnd(), EM_EXLIMITTEXT, 0, 4_000_000);
+        SendMessageW(
+            c.log_box.hwnd(),
+            EM_SETMARGINS as u32,
+            (EC_LEFTMARGIN | EC_RIGHTMARGIN) as usize,
+            margin | (margin << 16),
+        );
+    }
 
-    nwg::StatusBar::builder()
-        .parent(&c.window)
-        .font(Some(&c.font))
-        .text(&format!(
-            "Ready. Wait time: {} minute(s)",
+    c.status_bar = RawControl::create(
+        &c.window,
+        "STATIC",
+        &format!(
+            " {}Ready. Wait time: {} minute(s)",
+            Status::Ok.prefix(),
             app.delay_minutes()
-        ))
-        .build(&mut c.status_bar)?;
+        ),
+        SS_CENTERIMAGE | SS_NOPREFIX | SS_ENDELLIPSIS,
+        WS_EX_STATICEDGE,
+        &c.font,
+    )?;
 
     nwg::Notice::builder()
         .parent(&c.window)
@@ -370,21 +553,31 @@ fn build_tray_icon(c: &Controls, tray: &mut nwg::TrayNotification) -> Result<(),
         .build(tray)
 }
 
-/// Labeled frame around related controls, the native counterpart of a Tk LabelFrame.
-/// It is a sibling of the controls it surrounds and is destroyed together with the window.
+const RULE_GROUP_TITLE: &str = "📁 Add Rule";
+
+/// Child control that native-windows-gui does not wrap or cannot style as needed:
+/// the labeled group frames, the spin buttons, the rich text log and the colored status line.
+/// It is destroyed together with the window.
 #[derive(Default)]
-struct GroupBox {
+struct RawControl {
     handle: nwg::ControlHandle,
 }
 
-impl GroupBox {
-    fn create(parent: &nwg::Window, text: &str, font: &nwg::Font) -> Result<Self, nwg::NwgError> {
+impl RawControl {
+    fn create(
+        parent: &nwg::Window,
+        class: &str,
+        text: &str,
+        style: u32,
+        ex_style: u32,
+        font: &nwg::Font,
+    ) -> Result<Self, nwg::NwgError> {
         let hwnd = unsafe {
             CreateWindowExW(
-                0,
-                wide("BUTTON").as_ptr(),
+                ex_style,
+                wide(class).as_ptr(),
                 wide(text).as_ptr(),
-                WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | BS_GROUPBOX,
+                WS_CHILD | WS_VISIBLE | style,
                 0,
                 0,
                 10,
@@ -396,9 +589,9 @@ impl GroupBox {
             )
         };
         if hwnd.is_null() {
-            return Err(nwg::NwgError::control_create(
-                "Failed to create group frame",
-            ));
+            return Err(nwg::NwgError::control_create(format!(
+                "Failed to create control of class {class}"
+            )));
         }
         unsafe {
             SendMessageW(hwnd, WM_SETFONT, font.handle as usize, 1);
@@ -408,9 +601,13 @@ impl GroupBox {
         })
     }
 
+    fn hwnd(&self) -> HWND {
+        hwnd_of(&self.handle)
+    }
+
     fn set_text(&self, text: &str) {
         unsafe {
-            SetWindowTextW(hwnd_of(&self.handle), wide(text).as_ptr());
+            SetWindowTextW(self.hwnd(), wide(text).as_ptr());
         }
     }
 }
@@ -438,8 +635,7 @@ fn place(handle: &nwg::ControlHandle, x: i32, y: i32, width: i32, height: i32) {
 
 unsafe fn window_text(hwnd: HWND) -> String {
     let mut buffer = [0u16; 64];
-    let length =
-        winapi::um::winuser::GetWindowTextW(hwnd, buffer.as_mut_ptr(), buffer.len() as i32);
+    let length = GetWindowTextW(hwnd, buffer.as_mut_ptr(), buffer.len() as i32);
     String::from_utf16_lossy(&buffer[..length.max(0) as usize])
 }
 
@@ -494,13 +690,13 @@ impl Gui {
     fn layout(&self) {
         const MARGIN: i32 = 10;
         const PADDING: i32 = 12;
-        const GROUP_TOP: i32 = 24;
+        const GROUP_TOP: i32 = 26;
         const GROUP_BOTTOM: i32 = 12;
         const GROUP_GAP: i32 = 6;
         const LABEL_WIDTH: i32 = 104;
         const SIDE_WIDTH: i32 = 190;
         const CONTROL_HEIGHT: i32 = 24;
-        const BUTTON_HEIGHT: i32 = 28;
+        const BUTTON_HEIGHT: i32 = 30;
         const HINT_HEIGHT: i32 = 18;
         const DELAY_GROUP_HEIGHT: i32 = GROUP_TOP + BUTTON_HEIGHT + 10;
         const STATUS_HEIGHT: i32 = 24;
@@ -515,18 +711,18 @@ impl Gui {
         let side_x = (left + content_width - SIDE_WIDTH).max(input_x + 88);
         let input_width = side_x - 8 - input_x;
 
-        let rule_height = GROUP_TOP + 3 * (CONTROL_HEIGHT + 6) + 2 + BUTTON_HEIGHT + GROUP_BOTTOM;
-        let settings_height = GROUP_TOP + DELAY_GROUP_HEIGHT + 8 + BUTTON_HEIGHT + GROUP_BOTTOM;
-        let list_frame = GROUP_TOP + 4 + HINT_HEIGHT + GROUP_BOTTOM - 4;
+        let rule_height = GROUP_TOP + 3 * (CONTROL_HEIGHT + 6) + 4 + BUTTON_HEIGHT + GROUP_BOTTOM;
+        let settings_height = GROUP_TOP + DELAY_GROUP_HEIGHT + 10 + BUTTON_HEIGHT + GROUP_BOTTOM;
+        let list_frame = GROUP_TOP + HINT_HEIGHT + GROUP_BOTTOM;
         let log_frame = GROUP_TOP + GROUP_BOTTOM;
+        let below_groups = 6 + STATUS_HEIGHT + 4;
         let fixed = 4
             + rule_height
             + settings_height
             + list_frame
             + log_frame
             + 3 * GROUP_GAP
-            + 6
-            + STATUS_HEIGHT;
+            + below_groups;
         let flexible = height - fixed;
         let list_height = (flexible / 3).max(40);
         let log_height = (flexible - list_height).max(40);
@@ -560,15 +756,17 @@ impl Gui {
             place(side, side_x, y, side_width, CONTROL_HEIGHT);
             y += CONTROL_HEIGHT + 6;
         }
-        y += 2;
-        let mut x = input_x;
-        place(&c.add_button.handle, x, y, 130, BUTTON_HEIGHT);
-        x += 138;
-        if self.editing_index.get().is_some() {
+        y += 4;
+        let editing = self.editing_index.get().is_some();
+        let buttons_width = 140 + 8 + 140 + if editing { 98 } else { 0 };
+        let mut x = left + (content_width - buttons_width) / 2;
+        place(&c.add_button.handle, x, y, 140, BUTTON_HEIGHT);
+        x += 148;
+        if editing {
             place(&c.cancel_button.handle, x, y, 90, BUTTON_HEIGHT);
             x += 98;
         }
-        place(&c.remove_button.handle, x, y, 130, BUTTON_HEIGHT);
+        place(&c.remove_button.handle, x, y, 140, BUTTON_HEIGHT);
         top += rule_height + GROUP_GAP;
 
         let list_group_height = list_frame + list_height;
@@ -593,30 +791,33 @@ impl Gui {
             settings_height,
         );
         y = top + GROUP_TOP;
-        place(&c.delay_group.handle, left, y, 210, DELAY_GROUP_HEIGHT);
+        place(&c.delay_group.handle, left, y, 222, DELAY_GROUP_HEIGHT);
         let row_y = y + GROUP_TOP - 2;
         let text_y = row_y + (BUTTON_HEIGHT - CONTROL_HEIGHT) / 2;
-        place(&c.delay_input.handle, left + 10, text_y, 44, CONTROL_HEIGHT);
-        place(&c.delay_unit.handle, left + 60, text_y, 54, CONTROL_HEIGHT);
-        place(&c.delay_save.handle, left + 126, row_y, 72, BUTTON_HEIGHT);
+        place(&c.delay_input.handle, left + 10, text_y, 40, CONTROL_HEIGHT);
+        place(&c.delay_spin.handle, left + 50, text_y, 18, CONTROL_HEIGHT);
+        place(&c.delay_unit.handle, left + 74, text_y, 54, CONTROL_HEIGHT);
+        place(&c.delay_save.handle, left + 138, row_y, 72, BUTTON_HEIGHT);
         place(
             &c.auto_move_button.handle,
-            left + 230,
+            left + 240,
             row_y,
-            140,
+            166,
             BUTTON_HEIGHT,
         );
         place(
             &c.autostart_button.handle,
-            left + 378,
+            left + 414,
             row_y,
-            140,
+            150,
             BUTTON_HEIGHT,
         );
-        y += DELAY_GROUP_HEIGHT + 8;
-        place(&c.move_now_button.handle, left, y, 120, BUTTON_HEIGHT);
-        place(&c.test_run_button.handle, left + 128, y, 120, BUTTON_HEIGHT);
-        place(&c.queue_button.handle, left + 256, y, 156, BUTTON_HEIGHT);
+        y += DELAY_GROUP_HEIGHT + 10;
+        let actions_width = 150 + 8 + 130 + 8 + 190;
+        x = left + (content_width - actions_width) / 2;
+        place(&c.move_now_button.handle, x, y, 150, BUTTON_HEIGHT);
+        place(&c.test_run_button.handle, x + 158, y, 130, BUTTON_HEIGHT);
+        place(&c.queue_button.handle, x + 296, y, 190, BUTTON_HEIGHT);
         top += settings_height + GROUP_GAP;
 
         place(
@@ -632,6 +833,13 @@ impl Gui {
             top + GROUP_TOP,
             content_width,
             log_height,
+        );
+        place(
+            &c.status_bar.handle,
+            MARGIN,
+            height - STATUS_HEIGHT - 4,
+            group_width,
+            STATUS_HEIGHT,
         );
 
         // The frames only draw their border, so stale pixels of the old layout have to be erased
@@ -712,29 +920,71 @@ impl Gui {
         }
     }
 
-    fn set_status(&self, text: &str) {
-        self.c.status_bar.set_text(0, text);
+    fn set_status(&self, status: Status, text: &str) {
+        self.status.set(status);
+        self.c
+            .status_bar
+            .set_text(&format!(" {}{text}", status.prefix()));
+    }
+
+    /// Colors the status line by its state and grays out the hint texts.
+    fn color_static(&self, hdc: HDC, control: HWND) -> Option<LRESULT> {
+        let c = &self.c;
+        if control == c.status_bar.hwnd() {
+            let status = self.status.get();
+            unsafe {
+                SetBkColor(hdc, colorref(status.background()));
+                SetTextColor(hdc, colorref(BLACK));
+            }
+            return Some(self.status_brushes[status as usize] as LRESULT);
+        }
+        let hints = [&c.extensions_hint.handle, &c.list_hint.handle];
+        if hints.iter().any(|hint| hwnd_of(hint) == control) {
+            unsafe {
+                SetBkColor(hdc, GetSysColor(COLOR_BTNFACE));
+                SetTextColor(hdc, colorref(HINT_TEXT));
+                return Some(GetSysColorBrush(COLOR_BTNFACE) as LRESULT);
+            }
+        }
+        None
     }
 
     fn append_log(&self, message: &str) {
-        let log_box = &self.c.log_box;
-        if log_box.len() > LOG_TRIM_THRESHOLD {
-            let text = log_box.text();
-            let keep_from = text.len() / 2;
-            let keep_from = text[keep_from..]
-                .find('\n')
-                .map_or(keep_from, |offset| keep_from + offset + 1);
-            log_box.set_text(&text[keep_from..]);
-        }
+        let hwnd = self.c.log_box.hwnd();
+        let style = log_style(message);
+        let line = wide(&format!("{}{message}\r\n", style.prefix));
+        let format = CharFormat {
+            size: std::mem::size_of::<CharFormat>() as u32,
+            mask: CFM_COLOR | CFM_BOLD,
+            effects: if style.bold { CFE_BOLD } else { 0 },
+            height: 0,
+            offset: 0,
+            text_color: colorref(style.color),
+            charset: 0,
+            pitch_and_family: 0,
+            face_name: [0; 32],
+        };
 
-        let hwnd = hwnd_of(&log_box.handle);
-        let line = wide(&format!("{message}\r\n"));
-        let end = log_box.len() as usize;
         unsafe {
+            if SendMessageW(hwnd, WM_GETTEXTLENGTH, 0, 0) > LOG_TRIM_THRESHOLD {
+                let half = (LOG_TRIM_THRESHOLD / 2) as usize;
+                let line_index = SendMessageW(hwnd, EM_LINEFROMCHAR as u32, half, 0);
+                let cut = SendMessageW(hwnd, EM_LINEINDEX as u32, line_index as usize + 1, 0);
+                SendMessageW(hwnd, EM_SETSEL as u32, 0, cut);
+                SendMessageW(hwnd, EM_REPLACESEL as u32, 0, wide("").as_ptr() as isize);
+            }
+            // A position past the text addresses its end
+            let end = i32::MAX as usize;
             SendMessageW(hwnd, EM_SETSEL as u32, end, end as isize);
+            SendMessageW(
+                hwnd,
+                EM_SETCHARFORMAT,
+                SCF_SELECTION,
+                &format as *const CharFormat as isize,
+            );
             SendMessageW(hwnd, EM_REPLACESEL as u32, 0, line.as_ptr() as isize);
+            SendMessageW(hwnd, WM_VSCROLL, SB_BOTTOM as usize, 0);
         }
-        log_box.scroll_lastline();
     }
 
     fn drain_messages(&self) {
@@ -743,11 +993,11 @@ impl Gui {
                 UiMessage::Log(text) => self.append_log(&text),
                 UiMessage::MoveFinished { dry_run: true } => {
                     self.c.test_run_button.set_enabled(true);
-                    self.set_status("Test run complete. Check Activity Log.");
+                    self.set_status(Status::Ok, "Test run complete. Check Activity Log.");
                 }
                 UiMessage::MoveFinished { dry_run: false } => {
                     self.c.move_now_button.set_enabled(true);
-                    self.set_status("Files moved immediately");
+                    self.set_status(Status::Ok, "Files moved immediately");
                 }
             }
         }
@@ -781,15 +1031,18 @@ impl Gui {
             .collect();
 
         if source.is_empty() || target.is_empty() || extensions.is_empty() {
-            self.set_status("Please fill in all rule fields");
+            self.set_status(Status::Error, "Please fill in all rule fields");
             return;
         }
         if is_same_folder(&source, &target) {
-            self.set_status("Source folder and target folder cannot be identical");
+            self.set_status(
+                Status::Error,
+                "Source folder and target folder cannot be identical",
+            );
             return;
         }
         if !Path::new(&source).exists() {
-            self.set_status("Source folder does not exist");
+            self.set_status(Status::Error, "Source folder does not exist");
             return;
         }
 
@@ -811,9 +1064,9 @@ impl Gui {
         match result {
             Ok(status) => {
                 self.update_rule_list();
-                self.set_status(&status);
+                self.set_status(Status::Ok, &status);
             }
-            Err(e) => self.set_status(&format!("Error saving rule: {e}")),
+            Err(e) => self.set_status(Status::Error, &format!("Error saving rule: {e}")),
         }
     }
 
@@ -831,14 +1084,15 @@ impl Gui {
         c.source_input.set_text(&rule.source_folder);
         c.target_input.set_text(&rule.target_folder);
         c.extensions_input.set_text(&rule.extensions.join(", "));
-        c.rule_group.set_text(&format!("Edit Rule {}", index + 1));
+        c.rule_group
+            .set_text(&format!("✏️ Edit Rule {}", index + 1));
         c.add_button.set_text("Save Changes");
         c.cancel_button.set_visible(true);
         self.layout();
-        self.set_status(&format!(
-            "Editing Rule {}. Click Save Changes to apply.",
-            index + 1
-        ));
+        self.set_status(
+            Status::Info,
+            &format!("Editing Rule {}. Click Save Changes to apply.", index + 1),
+        );
     }
 
     fn cancel_edit(&self) {
@@ -847,16 +1101,16 @@ impl Gui {
         c.source_input.set_text("");
         c.target_input.set_text("");
         c.extensions_input.set_text("");
-        c.rule_group.set_text("Add Rule");
+        c.rule_group.set_text(RULE_GROUP_TITLE);
         c.add_button.set_text("Add Rule");
         c.cancel_button.set_visible(false);
         self.layout();
-        self.set_status("Editing cancelled");
+        self.set_status(Status::Info, "Editing cancelled");
     }
 
     fn remove_rule(&self) {
         let Some(index) = self.c.rule_list.selection() else {
-            self.set_status("Please select a rule to remove");
+            self.set_status(Status::Warning, "Please select a rule to remove");
             return;
         };
 
@@ -866,24 +1120,26 @@ impl Gui {
                     Some(editing) if editing == index => self.cancel_edit(),
                     Some(editing) if editing > index => {
                         self.editing_index.set(Some(editing - 1));
-                        self.c.rule_group.set_text(&format!("Edit Rule {editing}"));
+                        self.c
+                            .rule_group
+                            .set_text(&format!("✏️ Edit Rule {editing}"));
                     }
                     _ => {}
                 }
                 self.update_rule_list();
-                self.set_status("Rule removed");
+                self.set_status(Status::Ok, "Rule removed");
             }
-            Err(e) => self.set_status(&format!("Error removing rule: {e}")),
+            Err(e) => self.set_status(Status::Error, &format!("Error removing rule: {e}")),
         }
     }
 
     /// Runs the move on a worker thread so the window stays responsive.
     fn start_move(&self, dry_run: bool) {
         if dry_run {
-            self.set_status("Running test check without moving files...");
+            self.set_status(Status::Info, "Running test check without moving files...");
             self.c.test_run_button.set_enabled(false);
         } else {
-            self.set_status("Moving matching files immediately...");
+            self.set_status(Status::Info, "Moving matching files immediately...");
             self.c.move_now_button.set_enabled(false);
         }
 
@@ -898,48 +1154,56 @@ impl Gui {
     fn update_delay(&self) {
         match self.c.delay_input.text().trim().parse::<u32>() {
             Ok(minutes) if (1..=60).contains(&minutes) => match self.app.update_delay(minutes) {
-                Ok(()) => self.set_status(&format!("Wait time updated to {minutes} minute(s)")),
-                Err(e) => self.set_status(&format!("Error updating delay: {e}")),
+                Ok(()) => self.set_status(
+                    Status::Ok,
+                    &format!("Wait time updated to {minutes} minute(s)"),
+                ),
+                Err(e) => self.set_status(Status::Error, &format!("Error updating delay: {e}")),
             },
-            _ => self.set_status("Wait time must be between 1 and 60 minutes"),
+            _ => self.set_status(Status::Error, "Wait time must be between 1 and 60 minutes"),
         }
     }
 
     fn toggle_auto_move(&self) {
         match self.app.toggle_auto_move() {
-            Ok(true) => self.set_status("Automatic file moving enabled"),
-            Ok(false) => self.set_status("Automatic file moving paused"),
-            Err(e) => self.set_status(&format!("Error toggling auto-move: {e}")),
+            Ok(true) => self.set_status(Status::Ok, "Automatic file moving enabled"),
+            Ok(false) => self.set_status(Status::Warning, "Automatic file moving paused"),
+            Err(e) => self.set_status(Status::Error, &format!("Error toggling auto-move: {e}")),
         }
         self.update_auto_move_button();
     }
 
     fn toggle_autostart(&self) {
         if self.app.toggle_autostart() {
-            self.set_status("Windows autostart enabled");
+            self.set_status(Status::Ok, "Windows autostart enabled");
         } else {
-            self.set_status("Windows autostart disabled");
+            self.set_status(Status::Ok, "Windows autostart disabled");
         }
         self.update_autostart_button();
     }
 
-    /// Paints the two toggle buttons in their state color. Every other control keeps the system look.
-    fn draw_toggle_button(&self, lparam: LPARAM) -> Option<LRESULT> {
+    /// Paints the buttons that carry a signal color. Every other button keeps the system look.
+    fn draw_colored_button(&self, lparam: LPARAM) -> Option<LRESULT> {
         let c = &self.c;
         let header = unsafe { &*(lparam as *const NMHDR) };
         if header.code != NM_CUSTOMDRAW {
             return None;
         }
-        let (background, text_color) = if header.hwndFrom == hwnd_of(&c.auto_move_button.handle) {
+        let is = |button: &nwg::Button| header.hwndFrom == hwnd_of(&button.handle);
+        let (background, text_color) = if is(&c.auto_move_button) {
             match self.auto_move_on.get() {
-                true => (TOGGLE_ON, WHITE),
-                false => (TOGGLE_PAUSED, WHITE),
+                true => (GREEN, WHITE),
+                false => (RED, WHITE),
             }
-        } else if header.hwndFrom == hwnd_of(&c.autostart_button.handle) {
+        } else if is(&c.autostart_button) {
             match self.autostart_on.get() {
-                true => (TOGGLE_ON, WHITE),
-                false => (TOGGLE_OFF, BLACK),
+                true => (GREEN, WHITE),
+                false => (NEUTRAL_BUTTON, BLACK),
             }
+        } else if is(&c.add_button) || is(&c.delay_save) {
+            (BLUE, WHITE)
+        } else if is(&c.move_now_button) {
+            (GREEN, WHITE)
         } else {
             return None;
         };
@@ -949,14 +1213,15 @@ impl Gui {
             return None;
         }
 
-        let fill = if draw.uItemState & CDIS_SELECTED != 0 {
+        let fill = if draw.uItemState & CDIS_DISABLED != 0 {
+            shade(background, 55)
+        } else if draw.uItemState & CDIS_SELECTED != 0 {
             shade(background, -18)
         } else if draw.uItemState & CDIS_HOT != 0 {
             shade(background, 12)
         } else {
             background
         };
-        let colorref = |(r, g, b): Rgb| RGB(r, g, b);
         let label = wide(&unsafe { window_text(header.hwndFrom) });
 
         unsafe {
@@ -991,18 +1256,22 @@ impl Gui {
 
     fn update_auto_move_button(&self) {
         self.auto_move_on.set(self.app.is_auto_move_enabled());
-        let state = if self.auto_move_on.get() { "ON" } else { "OFF" };
-        self.c
-            .auto_move_button
-            .set_text(&format!("AutoMove: {state}"));
+        let text = if self.auto_move_on.get() {
+            "🟢 AutoMove: ON"
+        } else {
+            "🔴 AutoMove: OFF"
+        };
+        self.c.auto_move_button.set_text(text);
     }
 
     fn update_autostart_button(&self) {
         self.autostart_on.set(self.app.is_autostart_enabled());
-        let state = if self.autostart_on.get() { "ON" } else { "OFF" };
-        self.c
-            .autostart_button
-            .set_text(&format!("Autostart: {state}"));
+        let text = if self.autostart_on.get() {
+            "✓ Autostart: ON"
+        } else {
+            "Autostart: OFF"
+        };
+        self.c.autostart_button.set_text(text);
     }
 
     fn show_queue(&self) {
@@ -1020,7 +1289,7 @@ impl Gui {
                 String::new()
             };
             self.append_log(&format!(
-                "  File: {} -> {} (in {}m {}s{retry_info})",
+                "  • {} → {} (in {}m {}s{retry_info})",
                 item.filename,
                 item.target_folder,
                 item.remaining_seconds / 60,
