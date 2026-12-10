@@ -1,15 +1,31 @@
 ; Inno Setup Script for FileMover
 ; Automatically creates installer with uninstaller for Windows
+;
+; The identity defines can be overridden on the ISCC command line with /D.
+; scripts\installer-test.ps1 uses this to install a throwaway copy next to a
+; real installation without touching it.
 
-#define MyAppName "FileMover"
-#define MyAppVersion "1.1.3"
+#define SourceExe "target\release\FileMover.exe"
+
+#ifndef MyAppName
+  #define MyAppName "FileMover"
+#endif
+#ifndef MyAppExeName
+  #define MyAppExeName "FileMover.exe"
+#endif
+#ifndef MyAppId
+  #define MyAppId "{{D8F9C7B3-4A2E-4F8D-9B7C-6E5A8F1D2C3B}"
+#endif
+#ifndef MyPrivileges
+  #define MyPrivileges "admin"
+#endif
+#define MyAppVersion GetStringFileInfo(SourceExe, "ProductVersion")
 #define MyAppPublisher "FileMover"
 #define MyAppURL "https://github.com/1110101/FileMover"
-#define MyAppExeName "FileMover.exe"
 
 [Setup]
 ; App information
-AppId={{D8F9C7B3-4A2E-4F8D-9B7C-6E5A8F1D2C3B}
+AppId={#MyAppId}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
@@ -22,14 +38,15 @@ DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 ; Output settings
 OutputDir=installer_output
-OutputBaseFilename=FileMover-{#MyAppVersion}-Setup
+OutputBaseFilename={#MyAppName}-{#MyAppVersion}-Setup
 ; Compression
 Compression=lzma
 SolidCompression=yes
 ; Windows version requirements
 MinVersion=10.0
+ArchitecturesAllowed=x64compatible
 ; Privileges
-PrivilegesRequired=admin
+PrivilegesRequired={#MyPrivileges}
 UsePreviousAppDir=yes
 UsePreviousGroup=yes
 UsePreviousTasks=yes
@@ -41,7 +58,7 @@ UninstallDisplayIcon={app}\{#MyAppExeName}
 UninstallDisplayName={#MyAppName}
 ; Visual settings
 WizardStyle=modern
-SetupIconFile=
+SetupIconFile=assets\filemover.ico
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -52,7 +69,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Name: "autostart"; Description: "Start {#MyAppName} automatically with Windows"; GroupDescription: "Startup Options:"; Flags: unchecked
 
 [Files]
-Source: "dist\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceExe}"; DestDir: "{app}"; DestName: "{#MyAppExeName}"; Flags: ignoreversion
 Source: "README.md"; DestDir: "{app}"; Flags: ignoreversion isreadme
 Source: "LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 
@@ -74,7 +91,7 @@ var
   ResultCode: Integer;
 begin
   // Terminate any running instances before installation to prevent locked files
-  Exec('taskkill', '/F /IM FileMover.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec('taskkill', '/F /IM {#MyAppExeName} /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Result := '';
 end;
 
@@ -85,13 +102,16 @@ begin
   if CurUninstallStep = usUninstall then
   begin
     // Kill any running instances
-    Exec('taskkill', '/F /IM FileMover.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-    
-    // Clean up registry configuration (ask user first)
-    if MsgBox('Do you want to remove all FileMover configuration data (rules, settings)?', mbConfirmation, MB_YESNO) = IDYES then
+    Exec('taskkill', '/F /IM {#MyAppExeName} /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+
+    // The autostart button of the application writes this value without the installer knowing
+    RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', '{#MyAppName}');
+
+    // Clean up registry configuration (ask user first).
+    // A silent uninstall keeps the configuration, because nobody can answer the question.
+    if SuppressibleMsgBox('Do you want to remove all FileMover configuration data (rules, settings)?', mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES then
     begin
       RegDeleteKeyIncludingSubkeys(HKEY_CURRENT_USER, 'Software\FileMover');
     end;
   end;
 end;
-

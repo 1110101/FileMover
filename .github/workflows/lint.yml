@@ -8,26 +8,25 @@ on:
 
 jobs:
   lint:
-    runs-on: ubuntu-latest
+    # The Windows only dependencies do not compile on Linux runners
+    runs-on: windows-latest
 
     steps:
     - name: Checkout code
       uses: actions/checkout@v4
 
-    - name: Set up Python
-      uses: actions/setup-python@v5
-      with:
-        python-version: '3.12'
-
-    - name: Install dependencies
+    - name: Set up Rust
       run: |
-        python -m pip install --upgrade pip
-        pip install ruff
+        rustup toolchain install stable --profile minimal --component rustfmt,clippy
+        rustup default stable
 
-    - name: Lint with ruff
-      run: |
-        ruff check .
+    - name: Cache cargo build
+      uses: Swatinem/rust-cache@v2
 
-    - name: Check code formatting with ruff
+    - name: Check code formatting with rustfmt
       run: |
-        ruff format --check .
+        cargo fmt --check
+
+    - name: Lint with clippy
+      run: |
+        cargo clippy --all-targets --locked -- -D warnings

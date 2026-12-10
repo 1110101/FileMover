@@ -5,6 +5,42 @@ All notable changes to FileMover will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0] - 2026-12-10
+
+### Changed
+- **Rust Rewrite:** FileMover is now a native Rust application. The executable shrinks to less than 1 MB, starts instantly and needs no bundled Python runtime.
+- **Native Interface:** The window and the tray icon use the Windows API directly. The layout, labels and workflows of the previous interface are kept.
+- **Toggle Buttons:** `AutoMove` and `Autostart` keep their state colors: green when active, red while AutoMove is paused and gray while Autostart is off.
+- **Familiar Look:** Group titles, buttons and hints carry their symbols again, `Add Rule` and `Save` are blue, `Move Now` is green and the wait time has spin buttons.
+- **Status Line:** The status line shows success in green, warnings in orange and errors in red.
+- **Activity Log:** Log lines are colored by their kind and marked with a symbol. Headings of manual runs are bold.
+- **Build Tooling:** `cargo`, rustfmt and Clippy replace PyInstaller and Ruff in the npm scripts, Git hooks and GitHub workflows.
+- **Installer:** The setup reads its version from the built executable and uses the application icon.
+
+### Added
+- **Application Icon:** The executable, the window and the installer carry the folder icon that was previously only drawn in the tray.
+- **Isolated Profiles:** The environment variable `FILEMOVER_PROFILE` redirects settings and the autostart entry to a separate registry branch for testing.
+- **End-to-End Tests:** `scripts/e2e-test.ps1` drives the real window and tray icon, `scripts/installer-test.ps1` verifies installation, upgrade and removal with a test installer.
+- **Rule Validation:** A rule without any valid file extension is rejected.
+- **Edit Indicator:** The title of the rule form shows which rule is being edited.
+- **Single Instance:** A second start shows the window of the running FileMover instead of running twice.
+- **Late Source Folders:** A source folder that appears after the start, such as a network drive, is watched as soon as it is available.
+- **Screenshots:** The README and the project page show the real application window.
+
+### Fixed
+- **Silent Uninstall:** The uninstaller no longer blocks on the configuration question when it runs silently and keeps the settings in that case.
+- **Crash Log Location:** The crash log falls back to `%LOCALAPPDATA%\FileMover` when the installation folder is not writable.
+- **Keyboard Navigation:** The Tab key moves through the controls in their visual order.
+- **Name Collisions:** Two moves that finish at the same moment can no longer replace each other's file in the target folder.
+- **Moves Across Drives:** A copy to another drive only gets its final name once it is complete, so an interrupted move leaves no truncated file.
+- **Damaged Rule List:** Unreadable entries no longer discard the readable rules, and the original value is kept as `move_rules_backup`.
+- **Failed Saves:** A rule change that cannot be stored is not applied, so the list always matches what FileMover does.
+- **Locked Files:** A file that another program only reads is no longer treated as locked.
+- **Uninstall:** An autostart entry created with the button in the application is removed as well.
+
+### Compatibility
+- Rules, wait time and the AutoMove state are read from the same registry values as before, so an upgrade keeps the existing configuration.
+
 ## [1.1.3] - 2026-10-27
 
 ### Fixed

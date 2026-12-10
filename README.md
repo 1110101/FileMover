@@ -1,8 +1,8 @@
 # FileMover
 
-[![Version](https://img.shields.io/badge/version-1.1.3-blue.svg)](https://github.com/1110101/FileMover/releases)
+[![Version](https://img.shields.io/badge/version-2.0.0-blue.svg)](https://github.com/1110101/FileMover/releases)
 [![Platform](https://img.shields.io/badge/platform-Windows-lightgrey.svg)](https://www.microsoft.com/windows)
-[![Python](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
+[![Rust](https://img.shields.io/badge/rust-1.85+-orange.svg)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
 > 🚧 **Work in Progress** • Mostly AI Vibe Coded
@@ -11,11 +11,15 @@ An automated Windows system tray application that keeps your downloads folder or
 
 🇩🇪 **Auf Deutsch:** Eine Windows-Systray-Anwendung zum automatischen Sortieren und Verschieben von Dateien basierend auf Dateiendungen mit konfigurierbarer Verzögerung.
 
+![FileMover main window](screenshots/main-window.png)
+
 ---
 
 ## 🎯 Why This Exists
 
 I vibe coded this for me, as there was no other tool with that feature set. It works, the code is probably ugly, but we have 2026.
+
+Version 2.0 is a rewrite in Rust. The Python version shipped with a bundled interpreter, the new one is a single native executable below 1 MB that starts instantly. Rules and settings of a 1.x installation are picked up unchanged.
 
 ---
 
@@ -30,11 +34,13 @@ I vibe coded this for me, as there was no other tool with that feature set. It w
 ## ✨ Features
 
 - 🖥️ **System Tray Integration:** Runs quietly in the background with quick tray access.
-- 🔄 **Real-Time Monitoring:** Uses watchdog for real-time filesystem change detection.
-- 🟢 **AutoMove & Test Run:** Toggle automatic moving on or off or run test mode before moving files.
-- ⏳ **Flexible Wait Timers:** Set custom delay times from 1 to 60 minutes per file.
-- 📁 **Multi-Rule Support:** Configure separate source and target rules with custom extension filters.
-- 🔒 **File Lock & Safety Checks:** Skips locked files currently in use and prevents identical source and target loops.
+- 🔄 **Real-Time Monitoring:** Uses native Windows change notifications for real-time filesystem change detection.
+- 🪶 **Small and Native:** A single executable below 1 MB written in Rust without any runtime dependencies.
+- 🟢 **AutoMove and Test Run:** Toggle automatic moving on or off, or preview in a test run what would be moved.
+- ⏳ **Flexible Wait Timers:** Set the delay from 1 to 60 minutes and see which files are currently waiting.
+- 📁 **Multi-Rule Support:** Configure separate source and target rules with custom extension filters. Double click a rule to edit it.
+- 🔒 **Safety Checks:** Skips files in use and unfinished browser downloads, never overwrites an existing file but renames to `file (1).ext`, and rejects rules whose source and target are the same folder.
+- 📝 **Activity Log:** Color coded log of every move, skipped file and test run.
 - 🚀 **Windows Autostart:** Optional autostart with Windows startup.
 - 💾 **Registry Storage:** All settings are stored natively in HKEY_CURRENT_USER\Software\FileMover\Config.
 
@@ -43,10 +49,12 @@ I vibe coded this for me, as there was no other tool with that feature set. It w
 ## 📦 Installation
 
 ### Option 1: Installer
-Download `FileMover-1.1.3-Setup.exe` from [Releases](https://github.com/1110101/FileMover/releases) for a complete setup with Start Menu shortcuts and uninstaller support.
+Download `FileMover-2.0.0-Setup.exe` from [Releases](https://github.com/1110101/FileMover/releases) for a complete setup with Start Menu shortcuts and uninstaller support. It can be installed over a 1.x version.
 
 ### Option 2: Portable Executable
 Download `FileMover.exe` from [Releases](https://github.com/1110101/FileMover/releases) to run directly without installation.
+
+The builds are not code signed, so Windows SmartScreen may warn on the first start. Choose "More info" and then "Run anyway".
 
 ### Option 3: Building from Source
 ```bash
@@ -54,22 +62,34 @@ Download `FileMover.exe` from [Releases](https://github.com/1110101/FileMover/re
 git clone https://github.com/1110101/FileMover.git
 cd FileMover
 
-# Run with uv
-uv run move.py
+# Run directly
+cargo run --release
 
-# Or install standard dependencies & run
-pip install -r requirements.txt
-python move.py
+# Or build the standalone executable
+cargo build --release --locked
+target\release\FileMover.exe
 ```
+
+Building requires the [Rust toolchain](https://rustup.rs) with the MSVC target. The installer is built with [Inno Setup 6](https://jrsoftware.org/isinfo.php) by running `iscc installer.iss` after the release build.
 
 ---
 
 ## 🧪 Running Tests
 
-FileMover includes a comprehensive integration test suite running on Python 3.13 / `uv`:
+The integration tests cover the rule engine, the wait queue, folder monitoring and the registry storage. They never touch your real settings:
 
 ```bash
-uv run tests/test_integration.py
+cargo test
+```
+
+Two PowerShell scripts test the built application end to end. Both run in an isolated profile, so an installed FileMover keeps running untouched:
+
+```powershell
+# Drives the real window and tray icon of target\release\FileMover.exe
+npm run test:e2e
+
+# Builds a test installer, installs it for the current user, tests and uninstalls it
+npm run test:installer
 ```
 
 ---
