@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Isolated Profiles:** The environment variable `FILEMOVER_PROFILE` redirects settings and the autostart entry to a separate registry branch for testing.
 - **End-to-End Tests:** `scripts/e2e-test.ps1` drives the real window and tray icon, `scripts/installer-test.ps1` verifies installation, upgrade and removal with a test installer.
 - **Rule Validation:** A rule without any valid file extension is rejected.
-- **Edit Indicator:** The form heading shows which rule is being edited.
+- **Edit Indicator:** The title of the rule form shows which rule is being edited.
 
 ### Fixed
 - **Silent Uninstall:** The uninstaller no longer blocks on the configuration question when it runs silently and keeps the settings in that case.

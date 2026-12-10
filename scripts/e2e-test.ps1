@@ -43,6 +43,7 @@ public static class FileMoverWin32 {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr hWnd, StringBuilder text, int max);
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
     [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr hWnd);
+    [DllImport("user32.dll")] static extern int GetWindowLongW(IntPtr hWnd, int index);
     [DllImport("user32.dll")] static extern IntPtr GetParent(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr hWnd);
@@ -113,6 +114,9 @@ public static class FileMoverWin32 {
         EnumChildWindows(parent, (hWnd, lParam) => {
             var name = new StringBuilder(256);
             GetClassNameW(hWnd, name, name.Capacity);
+            // Group frames are buttons by class but only decorate the window
+            const int GWL_STYLE = -16, BS_TYPEMASK = 0xF, BS_GROUPBOX = 7;
+            if (name.ToString() == "Button" && (GetWindowLongW(hWnd, GWL_STYLE) & BS_TYPEMASK) == BS_GROUPBOX) { return true; }
             RECT rect;
             GetWindowRect(hWnd, out rect);
             result.Add(new FileMoverControl { Handle = hWnd, ClassName = name.ToString(), Left = rect.Left, Top = rect.Top });

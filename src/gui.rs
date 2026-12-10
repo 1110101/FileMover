@@ -19,13 +19,15 @@ use winapi::um::wingdi::{
     CreateSolidBrush, DeleteObject, SelectObject, SetBkMode, SetTextColor, RGB, TRANSPARENT,
 };
 use winapi::um::winuser::{
-    DrawFocusRect, DrawTextW, FillRect, FrameRect, InflateRect, RegisterWindowMessageW,
-    SendMessageW, SetForegroundWindow, SetWindowPos, DT_CENTER, DT_SINGLELINE, DT_VCENTER,
-    EM_REPLACESEL, EM_SETSEL, HWND_BOTTOM, NMHDR, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SWP_NOZORDER, WM_GETFONT, WM_NOTIFY,
+    CreateWindowExW, DrawFocusRect, DrawTextW, FillRect, FrameRect, GetWindowLongPtrW, InflateRect,
+    RedrawWindow, RegisterWindowMessageW, SendMessageW, SetForegroundWindow, SetWindowLongPtrW,
+    SetWindowPos, SetWindowTextW, BS_GROUPBOX, DT_CENTER, DT_SINGLELINE, DT_VCENTER, EM_REPLACESEL,
+    EM_SETSEL, GWL_STYLE, HWND_BOTTOM, NMHDR, RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WM_GETFONT, WM_NOTIFY, WM_SETFONT,
+    WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_VISIBLE,
 };
 
-const WINDOW_SIZE: (i32, i32) = (800, 620);
+const WINDOW_SIZE: (i32, i32) = (800, 680);
 const LOG_TRIM_THRESHOLD: u32 = 200_000;
 // Ids up to 0xFFFF are reserved by native-windows-gui
 const RAW_HANDLER_ID: usize = 0x10001;
@@ -73,11 +75,10 @@ struct Controls {
     icon: nwg::Icon,
     tray_icon: nwg::Icon,
     font: nwg::Font,
-    heading_font: nwg::Font,
     hint_font: nwg::Font,
     log_font: nwg::Font,
 
-    rule_heading: nwg::Label,
+    rule_group: GroupBox,
     source_label: nwg::Label,
     source_input: nwg::TextInput,
     source_browse: nwg::Button,
@@ -91,12 +92,12 @@ struct Controls {
     cancel_button: nwg::Button,
     remove_button: nwg::Button,
 
-    list_heading: nwg::Label,
+    list_group: GroupBox,
     rule_list: nwg::ListBox<String>,
     list_hint: nwg::Label,
 
-    settings_heading: nwg::Label,
-    delay_label: nwg::Label,
+    settings_group: GroupBox,
+    delay_group: GroupBox,
     delay_input: nwg::TextInput,
     delay_unit: nwg::Label,
     delay_save: nwg::Button,
@@ -106,7 +107,7 @@ struct Controls {
     test_run_button: nwg::Button,
     queue_button: nwg::Button,
 
-    log_heading: nwg::Label,
+    log_group: GroupBox,
     log_box: nwg::TextBox,
     status_bar: nwg::StatusBar,
 
@@ -218,7 +219,6 @@ fn build_controls(app: &FileMoverApp) -> Result<Controls, nwg::NwgError> {
             .build(out)
     };
     font("Segoe UI", 16, 400, &mut c.font)?;
-    font("Segoe UI", 16, 700, &mut c.heading_font)?;
     font("Segoe UI", 14, 400, &mut c.hint_font)?;
     font("Consolas", 15, 400, &mut c.log_font)?;
 
@@ -230,6 +230,18 @@ fn build_controls(app: &FileMoverApp) -> Result<Controls, nwg::NwgError> {
         .flags(nwg::WindowFlags::MAIN_WINDOW)
         .build(&mut c.window)?;
 
+    // The window must erase the area inside the group frames, which draw nothing but their border
+    unsafe {
+        let hwnd = hwnd_of(&c.window.handle);
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        SetWindowLongPtrW(hwnd, GWL_STYLE, style & !(WS_CLIPCHILDREN as isize));
+    }
+    c.rule_group = GroupBox::create(&c.window, "Add Rule", &c.font)?;
+    c.list_group = GroupBox::create(&c.window, "Active Rules", &c.font)?;
+    c.settings_group = GroupBox::create(&c.window, "Settings and Actions", &c.font)?;
+    c.delay_group = GroupBox::create(&c.window, "Wait Time", &c.font)?;
+    c.log_group = GroupBox::create(&c.window, "Activity Log", &c.font)?;
+
     let label = |text: &str, font: &nwg::Font, out: &mut nwg::Label| {
         nwg::Label::builder()
             .parent(&c.window)
@@ -237,7 +249,6 @@ fn build_controls(app: &FileMoverApp) -> Result<Controls, nwg::NwgError> {
             .font(Some(font))
             .build(out)
     };
-    label("Add Rule", &c.heading_font, &mut c.rule_heading)?;
     label("Source Folder:", &c.font, &mut c.source_label)?;
     label("Target Folder:", &c.font, &mut c.target_label)?;
     label("File Extensions:", &c.font, &mut c.extensions_label)?;
@@ -246,20 +257,12 @@ fn build_controls(app: &FileMoverApp) -> Result<Controls, nwg::NwgError> {
         &c.hint_font,
         &mut c.extensions_hint,
     )?;
-    label("Active Rules", &c.heading_font, &mut c.list_heading)?;
     label(
         "Tip: Double click a rule to edit its configuration safely.",
         &c.hint_font,
         &mut c.list_hint,
     )?;
-    label(
-        "Settings and Actions",
-        &c.heading_font,
-        &mut c.settings_heading,
-    )?;
-    label("Wait Time:", &c.font, &mut c.delay_label)?;
     label("Minutes", &c.font, &mut c.delay_unit)?;
-    label("Activity Log", &c.heading_font, &mut c.log_heading)?;
 
     let input = |out: &mut nwg::TextInput| {
         nwg::TextInput::builder()
@@ -367,6 +370,51 @@ fn build_tray_icon(c: &Controls, tray: &mut nwg::TrayNotification) -> Result<(),
         .build(tray)
 }
 
+/// Labeled frame around related controls, the native counterpart of a Tk LabelFrame.
+/// It is a sibling of the controls it surrounds and is destroyed together with the window.
+#[derive(Default)]
+struct GroupBox {
+    handle: nwg::ControlHandle,
+}
+
+impl GroupBox {
+    fn create(parent: &nwg::Window, text: &str, font: &nwg::Font) -> Result<Self, nwg::NwgError> {
+        let hwnd = unsafe {
+            CreateWindowExW(
+                0,
+                wide("BUTTON").as_ptr(),
+                wide(text).as_ptr(),
+                WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | BS_GROUPBOX,
+                0,
+                0,
+                10,
+                10,
+                hwnd_of(&parent.handle),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
+        if hwnd.is_null() {
+            return Err(nwg::NwgError::control_create(
+                "Failed to create group frame",
+            ));
+        }
+        unsafe {
+            SendMessageW(hwnd, WM_SETFONT, font.handle as usize, 1);
+        }
+        Ok(Self {
+            handle: nwg::ControlHandle::Hwnd(hwnd),
+        })
+    }
+
+    fn set_text(&self, text: &str) {
+        unsafe {
+            SetWindowTextW(hwnd_of(&self.handle), wide(text).as_ptr());
+        }
+    }
+}
+
 fn hwnd_of(handle: &nwg::ControlHandle) -> HWND {
     handle.hwnd().expect("control is a window")
 }
@@ -421,6 +469,12 @@ impl Gui {
             &c.test_run_button.handle,
             &c.queue_button.handle,
             &c.log_box.handle,
+            // The frames clip against everything above them, so they go below all controls
+            &c.delay_group.handle,
+            &c.rule_group.handle,
+            &c.list_group.handle,
+            &c.settings_group.handle,
+            &c.log_group.handle,
         ];
         for handle in order {
             unsafe {
@@ -438,32 +492,48 @@ impl Gui {
     }
 
     fn layout(&self) {
-        const MARGIN: i32 = 12;
+        const MARGIN: i32 = 10;
+        const PADDING: i32 = 12;
+        const GROUP_TOP: i32 = 24;
+        const GROUP_BOTTOM: i32 = 12;
+        const GROUP_GAP: i32 = 6;
         const LABEL_WIDTH: i32 = 104;
         const SIDE_WIDTH: i32 = 190;
         const CONTROL_HEIGHT: i32 = 24;
         const BUTTON_HEIGHT: i32 = 28;
-        const HEADING_HEIGHT: i32 = 20;
+        const HINT_HEIGHT: i32 = 18;
+        const DELAY_GROUP_HEIGHT: i32 = GROUP_TOP + BUTTON_HEIGHT + 10;
         const STATUS_HEIGHT: i32 = 24;
 
         let c = &self.c;
         let (width, height) = c.window.size();
         let (width, height) = (width as i32, height as i32);
-        let content_width = width - 2 * MARGIN;
-        let input_x = MARGIN + LABEL_WIDTH + 6;
-        let side_x = (width - MARGIN - SIDE_WIDTH).max(input_x + 88);
+        let group_width = width - 2 * MARGIN;
+        let left = MARGIN + PADDING;
+        let content_width = group_width - 2 * PADDING;
+        let input_x = left + LABEL_WIDTH + 6;
+        let side_x = (left + content_width - SIDE_WIDTH).max(input_x + 88);
         let input_width = side_x - 8 - input_x;
 
-        let mut y = 8;
-        place(
-            &c.rule_heading.handle,
-            MARGIN,
-            y,
-            content_width,
-            HEADING_HEIGHT,
-        );
-        y += HEADING_HEIGHT + 6;
+        let rule_height = GROUP_TOP + 3 * (CONTROL_HEIGHT + 6) + 2 + BUTTON_HEIGHT + GROUP_BOTTOM;
+        let settings_height = GROUP_TOP + DELAY_GROUP_HEIGHT + 8 + BUTTON_HEIGHT + GROUP_BOTTOM;
+        let list_frame = GROUP_TOP + 4 + HINT_HEIGHT + GROUP_BOTTOM - 4;
+        let log_frame = GROUP_TOP + GROUP_BOTTOM;
+        let fixed = 4
+            + rule_height
+            + settings_height
+            + list_frame
+            + log_frame
+            + 3 * GROUP_GAP
+            + 6
+            + STATUS_HEIGHT;
+        let flexible = height - fixed;
+        let list_height = (flexible / 3).max(40);
+        let log_height = (flexible - list_height).max(40);
 
+        let mut top = 4;
+        place(&c.rule_group.handle, MARGIN, top, group_width, rule_height);
+        let mut y = top + GROUP_TOP;
         let rows = [
             (
                 &c.source_label,
@@ -485,12 +555,11 @@ impl Gui {
             ),
         ];
         for (label, input, side, side_width) in rows {
-            place(&label.handle, MARGIN, y, LABEL_WIDTH, CONTROL_HEIGHT);
+            place(&label.handle, left, y, LABEL_WIDTH, CONTROL_HEIGHT);
             place(&input.handle, input_x, y, input_width, CONTROL_HEIGHT);
             place(side, side_x, y, side_width, CONTROL_HEIGHT);
             y += CONTROL_HEIGHT + 6;
         }
-
         y += 2;
         let mut x = input_x;
         place(&c.add_button.handle, x, y, 130, BUTTON_HEIGHT);
@@ -500,90 +569,80 @@ impl Gui {
             x += 98;
         }
         place(&c.remove_button.handle, x, y, 130, BUTTON_HEIGHT);
-        y += BUTTON_HEIGHT + 14;
+        top += rule_height + GROUP_GAP;
 
+        let list_group_height = list_frame + list_height;
         place(
-            &c.list_heading.handle,
+            &c.list_group.handle,
             MARGIN,
-            y,
-            content_width,
-            HEADING_HEIGHT,
+            top,
+            group_width,
+            list_group_height,
         );
-        y += HEADING_HEIGHT + 6;
-
-        let below_list = 4 + 18 + 12 + HEADING_HEIGHT + 6 + BUTTON_HEIGHT + 8 + BUTTON_HEIGHT + 14;
-        let below_log = 8 + STATUS_HEIGHT;
-        let flexible = height - y - below_list - HEADING_HEIGHT - 6 - below_log;
-        let list_height = (flexible / 3).max(40);
-        let log_height = (flexible - list_height).max(40);
-
-        place(&c.rule_list.handle, MARGIN, y, content_width, list_height);
+        y = top + GROUP_TOP;
+        place(&c.rule_list.handle, left, y, content_width, list_height);
         y += list_height + 4;
-        place(&c.list_hint.handle, MARGIN, y, content_width, 18);
-        y += 18 + 12;
+        place(&c.list_hint.handle, left, y, content_width, HINT_HEIGHT);
+        top += list_group_height + GROUP_GAP;
 
         place(
-            &c.settings_heading.handle,
+            &c.settings_group.handle,
             MARGIN,
-            y,
-            content_width,
-            HEADING_HEIGHT,
+            top,
+            group_width,
+            settings_height,
         );
-        y += HEADING_HEIGHT + 6;
-
-        let text_y = y + (BUTTON_HEIGHT - CONTROL_HEIGHT) / 2;
-        place(&c.delay_label.handle, MARGIN, text_y, 70, CONTROL_HEIGHT);
-        place(
-            &c.delay_input.handle,
-            MARGIN + 72,
-            text_y,
-            44,
-            CONTROL_HEIGHT,
-        );
-        place(
-            &c.delay_unit.handle,
-            MARGIN + 122,
-            text_y,
-            54,
-            CONTROL_HEIGHT,
-        );
-        place(&c.delay_save.handle, MARGIN + 178, y, 70, BUTTON_HEIGHT);
+        y = top + GROUP_TOP;
+        place(&c.delay_group.handle, left, y, 210, DELAY_GROUP_HEIGHT);
+        let row_y = y + GROUP_TOP - 2;
+        let text_y = row_y + (BUTTON_HEIGHT - CONTROL_HEIGHT) / 2;
+        place(&c.delay_input.handle, left + 10, text_y, 44, CONTROL_HEIGHT);
+        place(&c.delay_unit.handle, left + 60, text_y, 54, CONTROL_HEIGHT);
+        place(&c.delay_save.handle, left + 126, row_y, 72, BUTTON_HEIGHT);
         place(
             &c.auto_move_button.handle,
-            MARGIN + 272,
-            y,
+            left + 230,
+            row_y,
             140,
             BUTTON_HEIGHT,
         );
         place(
             &c.autostart_button.handle,
-            MARGIN + 420,
-            y,
+            left + 378,
+            row_y,
             140,
             BUTTON_HEIGHT,
         );
-        y += BUTTON_HEIGHT + 8;
-
-        place(&c.move_now_button.handle, MARGIN, y, 120, BUTTON_HEIGHT);
-        place(
-            &c.test_run_button.handle,
-            MARGIN + 128,
-            y,
-            120,
-            BUTTON_HEIGHT,
-        );
-        place(&c.queue_button.handle, MARGIN + 256, y, 156, BUTTON_HEIGHT);
-        y += BUTTON_HEIGHT + 14;
+        y += DELAY_GROUP_HEIGHT + 8;
+        place(&c.move_now_button.handle, left, y, 120, BUTTON_HEIGHT);
+        place(&c.test_run_button.handle, left + 128, y, 120, BUTTON_HEIGHT);
+        place(&c.queue_button.handle, left + 256, y, 156, BUTTON_HEIGHT);
+        top += settings_height + GROUP_GAP;
 
         place(
-            &c.log_heading.handle,
+            &c.log_group.handle,
             MARGIN,
-            y,
-            content_width,
-            HEADING_HEIGHT,
+            top,
+            group_width,
+            log_frame + log_height,
         );
-        y += HEADING_HEIGHT + 6;
-        place(&c.log_box.handle, MARGIN, y, content_width, log_height);
+        place(
+            &c.log_box.handle,
+            left,
+            top + GROUP_TOP,
+            content_width,
+            log_height,
+        );
+
+        // The frames only draw their border, so stale pixels of the old layout have to be erased
+        unsafe {
+            RedrawWindow(
+                hwnd_of(&c.window.handle),
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN,
+            );
+        }
     }
 
     fn handle_event(&self, event: nwg::Event, data: &nwg::EventData, handle: nwg::ControlHandle) {
@@ -772,7 +831,7 @@ impl Gui {
         c.source_input.set_text(&rule.source_folder);
         c.target_input.set_text(&rule.target_folder);
         c.extensions_input.set_text(&rule.extensions.join(", "));
-        c.rule_heading.set_text(&format!("Edit Rule {}", index + 1));
+        c.rule_group.set_text(&format!("Edit Rule {}", index + 1));
         c.add_button.set_text("Save Changes");
         c.cancel_button.set_visible(true);
         self.layout();
@@ -788,7 +847,7 @@ impl Gui {
         c.source_input.set_text("");
         c.target_input.set_text("");
         c.extensions_input.set_text("");
-        c.rule_heading.set_text("Add Rule");
+        c.rule_group.set_text("Add Rule");
         c.add_button.set_text("Add Rule");
         c.cancel_button.set_visible(false);
         self.layout();
@@ -807,9 +866,7 @@ impl Gui {
                     Some(editing) if editing == index => self.cancel_edit(),
                     Some(editing) if editing > index => {
                         self.editing_index.set(Some(editing - 1));
-                        self.c
-                            .rule_heading
-                            .set_text(&format!("Edit Rule {editing}"));
+                        self.c.rule_group.set_text(&format!("Edit Rule {editing}"));
                     }
                     _ => {}
                 }
