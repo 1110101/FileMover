@@ -18,7 +18,7 @@ path = "src/main.rs"
 
 [dependencies]
 native-windows-gui = { version = "1.0.13", default-features = false, features = ["tray-notification", "message-window", "menu", "cursor", "listbox", "textbox", "file-dialog", "notice", "high-dpi", "embed-resource"] }
-notify = "8.2.0"
+notify = "9.0.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 winapi = { version = "0.3.9", features = ["winuser", "windef", "minwindef", "wingdi", "commctrl", "libloaderapi", "winbase", "winnt", "synchapi", "errhandlingapi", "winerror"] }
