@@ -15,7 +15,8 @@ const BASE_KEY: &str = r"Software\FileMover";
 const AUTOSTART_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const AUTOSTART_NAME: &str = "FileMover";
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct RuleData {
     pub source_folder: String,
     pub target_folder: String,
@@ -153,10 +154,24 @@ impl ConfigStore for RegistryStore {
     }
 
     fn load_rules(&self) -> Vec<RuleData> {
-        self.read::<String>("move_rules")
-            .ok()
-            .and_then(|json| serde_json::from_str(&json).ok())
-            .unwrap_or_default()
+        let Ok(json) = self.read::<String>("move_rules") else {
+            return Vec::new();
+        };
+        let entries: Vec<serde_json::Value> = serde_json::from_str(&json).unwrap_or_default();
+        let rules: Vec<RuleData> = entries
+            .iter()
+            .filter_map(|entry| serde_json::from_value(entry.clone()).ok())
+            .filter(|rule: &RuleData| {
+                !rule.source_folder.is_empty() && !rule.target_folder.is_empty()
+            })
+            .collect();
+
+        // The next save replaces the stored list, so unreadable entries are kept aside
+        let complete = !entries.is_empty() && rules.len() == entries.len();
+        if !complete && json.trim() != "[]" && !json.trim().is_empty() {
+            let _ = self.write("move_rules_backup", &json, "rules backup");
+        }
+        rules
     }
 
     fn save_rules(&self, rules: &[RuleData]) -> Result<(), ConfigError> {

@@ -4,14 +4,19 @@ use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
 use std::io;
+use std::os::windows::ffi::OsStrExt;
+use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use notify::event::{EventKind, ModifyKind, RenameMode};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
+use winapi::um::winbase::MoveFileExW;
+use winapi::um::winnt::DELETE;
 
 pub type LogFn = Arc<dyn Fn(&str) + Send + Sync>;
 
@@ -21,6 +26,9 @@ pub fn noop_log() -> LogFn {
 
 pub const TEMP_DOWNLOAD_SUFFIXES: [&str; 5] =
     [".part", ".crdownload", ".download", ".partial", ".tmp"];
+
+/// Suffix of the temporary copy that a move across volumes writes into the target folder.
+pub const PARTIAL_COPY_SUFFIX: &str = ".filemover-part";
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
@@ -69,13 +77,8 @@ pub fn is_download_in_progress(file_path: &Path) -> bool {
     })
 }
 
-/// Returns a non-colliding path in the target folder by appending an index.
-pub fn resolve_collision_path(target_folder: &Path, filename: &str) -> PathBuf {
-    let direct = target_folder.join(filename);
-    if !direct.exists() {
-        return direct;
-    }
-
+/// The plain target path followed by the indexed alternatives `name (1).ext`, `name (2).ext` and so on.
+fn collision_candidates(target_folder: &Path, filename: &str) -> impl Iterator<Item = PathBuf> {
     let name = Path::new(filename);
     let stem = name
         .file_stem()
@@ -85,9 +88,15 @@ pub fn resolve_collision_path(target_folder: &Path, filename: &str) -> PathBuf {
         .extension()
         .map(|e| format!(".{}", e.to_string_lossy()))
         .unwrap_or_default();
+    let folder = target_folder.to_path_buf();
+    let indexed = (1u32..).map(move |counter| folder.join(format!("{stem} ({counter}){ext}")));
 
-    (1u32..)
-        .map(|counter| target_folder.join(format!("{stem} ({counter}){ext}")))
+    std::iter::once(target_folder.join(filename)).chain(indexed)
+}
+
+/// Returns a non-colliding path in the target folder by appending an index.
+pub fn resolve_collision_path(target_folder: &Path, filename: &str) -> PathBuf {
+    collision_candidates(target_folder, filename)
         .find(|candidate| !candidate.exists())
         .expect("an unused file name exists")
 }
@@ -100,43 +109,138 @@ fn file_name_of(path: &Path) -> String {
 
 /// Checks that no other process holds the file in a way that blocks moving it.
 pub fn is_file_unlocked(path: &Path) -> bool {
-    if !path.exists() {
-        return false;
+    // Moving needs delete access, which a program that still works on the file does not share
+    path.exists() && OpenOptions::new().access_mode(DELETE).open(path).is_ok()
+}
+
+fn wide_path(path: &Path) -> Vec<u16> {
+    let text = path.to_string_lossy();
+    // The verbatim prefix lifts the MAX_PATH limit of the raw Windows API
+    let (prefix, skip) = if text.starts_with(r"\\?\") || !path.is_absolute() {
+        ("", 0)
+    } else if text.starts_with(r"\\") {
+        (r"\\?\UNC", 1)
+    } else {
+        (r"\\?\", 0)
+    };
+    prefix
+        .encode_utf16()
+        .chain(path.as_os_str().encode_wide().skip(skip))
+        .chain(std::iter::once(0))
+        .collect()
+}
+
+/// Renames within a volume and fails instead of replacing an existing file,
+/// which `fs::rename` would do silently.
+fn rename_no_replace(src: &Path, dst: &Path) -> io::Result<()> {
+    let (src, dst) = (wide_path(src), wide_path(dst));
+    // SAFETY: both buffers are null terminated and outlive the call
+    if unsafe { MoveFileExW(src.as_ptr(), dst.as_ptr(), 0) } == 0 {
+        return Err(io::Error::last_os_error());
     }
-    match OpenOptions::new().read(true).write(true).open(path) {
-        Ok(_) => true,
-        // Read-only files refuse write access but can still be moved
-        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => fs::File::open(path).is_ok(),
-        Err(_) => false,
+    Ok(())
+}
+
+fn rename_to_free_name(
+    src: &Path,
+    candidates: &mut impl Iterator<Item = PathBuf>,
+) -> io::Result<PathBuf> {
+    loop {
+        let candidate = candidates.next().expect("an unused file name exists");
+        if candidate.exists() {
+            continue;
+        }
+        match rename_no_replace(src, &candidate) {
+            Ok(()) => return Ok(candidate),
+            // Another move took the name between the check and the rename
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
     }
 }
 
-/// Moves a file, falling back to copy and delete when source and target are on different volumes.
-pub fn move_path(src: &Path, dst: &Path) -> io::Result<()> {
-    match fs::rename(src, dst) {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == io::ErrorKind::CrossesDevices => copy_then_remove(src, dst),
-        Err(e) => Err(e),
-    }
-}
-
-pub fn copy_then_remove(src: &Path, dst: &Path) -> io::Result<()> {
-    fs::copy(src, dst)?;
-    let removed = fs::remove_file(src).or_else(|e| {
+fn remove_file_even_if_read_only(path: &Path) -> io::Result<()> {
+    fs::remove_file(path).or_else(|e| {
         if e.kind() != io::ErrorKind::PermissionDenied {
             return Err(e);
         }
-        let mut permissions = fs::metadata(src)?.permissions();
+        let mut permissions = fs::metadata(path)?.permissions();
         #[allow(clippy::permissions_set_readonly_false)]
         permissions.set_readonly(false);
-        fs::set_permissions(src, permissions)?;
-        fs::remove_file(src)
-    });
-    if removed.is_err() {
-        // Without this the file would exist twice and be copied again on every retry
-        let _ = fs::remove_file(dst);
+        fs::set_permissions(path, permissions)?;
+        fs::remove_file(path)
+    })
+}
+
+/// Moves a file into the target folder without ever replacing an existing file.
+/// Returns the path the file ended up at.
+pub fn move_into_folder(src: &Path, target_folder: &Path, filename: &str) -> io::Result<PathBuf> {
+    let mut candidates = collision_candidates(target_folder, filename);
+    match rename_to_free_name(src, &mut candidates) {
+        Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {
+            copy_then_remove(src, target_folder, filename)
+        }
+        result => result,
     }
-    removed
+}
+
+/// Fallback for a move across volumes. The copy only gets its final name once
+/// it is complete, so an interrupted move never leaves a truncated file behind.
+pub fn copy_then_remove(src: &Path, target_folder: &Path, filename: &str) -> io::Result<PathBuf> {
+    static COPY_COUNTER: AtomicU64 = AtomicU64::new(0);
+    let partial = target_folder.join(format!(
+        "{filename}.{}-{}{PARTIAL_COPY_SUFFIX}",
+        std::process::id(),
+        COPY_COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+
+    let copied = (|| {
+        fs::copy(src, &partial)?;
+        // A read-only copy could neither be flushed nor cleaned up after a failure
+        let mut permissions = fs::metadata(&partial)?.permissions();
+        let read_only = permissions.readonly();
+        if read_only {
+            #[allow(clippy::permissions_set_readonly_false)]
+            permissions.set_readonly(false);
+            fs::set_permissions(&partial, permissions.clone())?;
+        }
+        OpenOptions::new().write(true).open(&partial)?.sync_all()?;
+        if read_only {
+            permissions.set_readonly(true);
+            fs::set_permissions(&partial, permissions)?;
+        }
+        rename_to_free_name(&partial, &mut collision_candidates(target_folder, filename))
+    })();
+    let dst = match copied {
+        Ok(dst) => dst,
+        Err(e) => {
+            let _ = remove_file_even_if_read_only(&partial);
+            return Err(e);
+        }
+    };
+
+    if let Err(e) = remove_file_even_if_read_only(src) {
+        // Without this the file would exist twice and be copied again on every retry
+        let _ = remove_file_even_if_read_only(&dst);
+        return Err(e);
+    }
+    Ok(dst)
+}
+
+/// Deletes copies that an interrupted move across volumes left in a target folder.
+pub fn remove_partial_copies(target_folder: &Path) {
+    let Ok(entries) = fs::read_dir(target_folder) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if entry
+            .file_name()
+            .to_string_lossy()
+            .ends_with(PARTIAL_COPY_SUFFIX)
+        {
+            let _ = remove_file_even_if_read_only(&entry.path());
+        }
+    }
 }
 
 pub struct MoveRule {
@@ -206,8 +310,7 @@ impl MoveRule {
                 log(&format!("Skipped (file locked): {filename}"));
                 return Ok(None);
             }
-            let dst_path = resolve_collision_path(&self.target_folder, filename);
-            move_path(src_path, &dst_path)?;
+            let dst_path = move_into_folder(src_path, &self.target_folder, filename)?;
             Ok(Some(file_name_of(&dst_path)))
         })();
 
@@ -257,6 +360,8 @@ pub struct QueueStatus {
     pub target_folder: String,
     pub retries: u32,
 }
+
+const MIN_RECHECK_DELAY: Duration = Duration::from_secs(1);
 
 struct QueueEntry {
     id: u64,
@@ -474,7 +579,9 @@ impl QueueShared {
 
         if is_download_in_progress(path) {
             let mut state = lock(&self.state);
-            let deadline = Instant::now() + state.delay();
+            // A wait time of zero would otherwise check again without any pause
+            let wait = state.delay().max(self.retry_delay).max(MIN_RECHECK_DELAY);
+            let deadline = Instant::now() + wait;
             if let Some(entry) = state.entries.get_mut(path).filter(|entry| entry.id == id) {
                 entry.deadline = deadline;
                 entry.processing = false;
@@ -485,7 +592,20 @@ impl QueueShared {
         }
 
         if rule.move_file(path, &filename) {
-            lock(&self.state).entries.remove(path);
+            let mut state = lock(&self.state);
+            let deadline = Instant::now() + state.delay();
+            match state.entries.get_mut(path).filter(|entry| entry.id == id) {
+                // A new file of the same name arrived while the old one was moved
+                Some(entry) if path.exists() => {
+                    entry.deadline = deadline;
+                    entry.retries = 0;
+                    entry.processing = false;
+                }
+                Some(_) => {
+                    state.entries.remove(path);
+                }
+                None => {}
+            }
             return;
         }
 
@@ -520,35 +640,64 @@ impl QueueShared {
 type SharedRules = Arc<Mutex<Vec<Arc<MoveRule>>>>;
 
 struct WatchedFolder {
+    path: PathBuf,
     rules: SharedRules,
     // Dropping the watcher stops observing the folder
-    _watcher: Option<RecommendedWatcher>,
+    watcher: Option<RecommendedWatcher>,
 }
 
-/// One watcher per source folder that serves every rule of that folder.
-pub struct FileObserverManager {
+struct ObserverShared {
     queue: Arc<FileQueueManager>,
     enabled: Arc<AtomicBool>,
     folders: Mutex<HashMap<String, WatchedFolder>>,
 }
 
+/// One watcher per source folder that serves every rule of that folder.
+/// A background thread starts watchers for folders that show up later, such as
+/// a network drive that is connected after login.
+pub struct FileObserverManager {
+    shared: Arc<ObserverShared>,
+    stop_refresh: Option<Sender<()>>,
+    refresh_thread: Option<JoinHandle<()>>,
+}
+
 impl FileObserverManager {
+    pub const REFRESH_INTERVAL: Duration = Duration::from_secs(30);
+
     pub fn new(queue: Arc<FileQueueManager>, enabled: Arc<AtomicBool>) -> Self {
-        Self {
+        let shared = Arc::new(ObserverShared {
             queue,
             enabled,
             folders: Mutex::new(HashMap::new()),
+        });
+        let (stop_refresh, stopped) = mpsc::channel::<()>();
+        let thread_shared = Arc::clone(&shared);
+        let refresh_thread = thread::Builder::new()
+            .name("filemover-observers".into())
+            .spawn(move || {
+                while stopped.recv_timeout(Self::REFRESH_INTERVAL) == Err(RecvTimeoutError::Timeout)
+                {
+                    thread_shared.refresh_watchers();
+                }
+            })
+            .expect("failed to start observer refresh thread");
+        Self {
+            shared,
+            stop_refresh: Some(stop_refresh),
+            refresh_thread: Some(refresh_thread),
         }
     }
 
     /// Adds a rule and starts watching its source folder if nothing watches it yet.
+    /// A folder that does not exist yet is watched as soon as it appears.
     pub fn add_rule(&self, rule: Arc<MoveRule>) {
-        let mut folders = lock(&self.folders);
+        let mut folders = lock(&self.shared.folders);
         let folder = folders
             .entry(folder_key(&rule.source_folder))
             .or_insert_with(|| WatchedFolder {
+                path: rule.source_folder.clone(),
                 rules: Arc::default(),
-                _watcher: None,
+                watcher: None,
             });
 
         {
@@ -558,41 +707,26 @@ impl FileObserverManager {
             }
         }
 
-        if folder._watcher.is_some() || !rule.source_folder.exists() {
+        if folder.watcher.is_some() || !folder.path.is_dir() {
             return;
         }
 
-        match self.start_watcher(&rule.source_folder, Arc::clone(&folder.rules)) {
-            Ok(watcher) => folder._watcher = Some(watcher),
+        match self
+            .shared
+            .start_watcher(&folder.path, Arc::clone(&folder.rules))
+        {
+            Ok(watcher) => folder.watcher = Some(watcher),
             Err(e) => self
+                .shared
                 .queue
                 .log(&format!("Error watching {}: {e}", rule.source_display())),
         }
     }
 
-    fn start_watcher(
-        &self,
-        folder: &Path,
-        rules: SharedRules,
-    ) -> notify::Result<RecommendedWatcher> {
-        let queue = Arc::clone(&self.queue);
-        let enabled = Arc::clone(&self.enabled);
-        let mut watcher =
-            notify::recommended_watcher(move |result: notify::Result<notify::Event>| {
-                if let Ok(event) = result {
-                    if enabled.load(Ordering::Relaxed) {
-                        handle_event(&event, &rules, &queue);
-                    }
-                }
-            })?;
-        watcher.watch(folder, RecursiveMode::NonRecursive)?;
-        Ok(watcher)
-    }
-
     /// Removes a rule and stops watching its folder once no rule is left for it.
     pub fn remove_rule(&self, rule: &MoveRule) {
         let key = folder_key(&rule.source_folder);
-        let mut folders = lock(&self.folders);
+        let mut folders = lock(&self.shared.folders);
         let Some(folder) = folders.get(&key) else {
             return;
         };
@@ -606,15 +740,81 @@ impl FileObserverManager {
         }
     }
 
+    /// Starts watchers for source folders that became available and drops
+    /// watchers whose folder disappeared.
+    pub fn refresh_watchers(&self) {
+        self.shared.refresh_watchers();
+    }
+
     pub fn watched_folder_count(&self) -> usize {
-        lock(&self.folders)
+        lock(&self.shared.folders)
             .values()
-            .filter(|folder| folder._watcher.is_some())
+            .filter(|folder| folder.watcher.is_some())
             .count()
     }
 
     pub fn stop_all(&self) {
-        lock(&self.folders).clear();
+        lock(&self.shared.folders).clear();
+    }
+}
+
+impl Drop for FileObserverManager {
+    fn drop(&mut self) {
+        drop(self.stop_refresh.take());
+        if let Some(thread) = self.refresh_thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+impl ObserverShared {
+    fn start_watcher(
+        &self,
+        folder: &Path,
+        rules: SharedRules,
+    ) -> notify::Result<RecommendedWatcher> {
+        let queue = Arc::clone(&self.queue);
+        let enabled = Arc::clone(&self.enabled);
+        let display = folder.to_string_lossy().into_owned();
+        let mut watcher = notify::recommended_watcher(
+            move |result: notify::Result<notify::Event>| match result {
+                Ok(event) => {
+                    if enabled.load(Ordering::Relaxed) {
+                        handle_event(&event, &rules, &queue);
+                    }
+                }
+                Err(e) => queue.log(&format!("Error watching {display}: {e}")),
+            },
+        )?;
+        watcher.watch(folder, RecursiveMode::NonRecursive)?;
+        Ok(watcher)
+    }
+
+    fn refresh_watchers(&self) {
+        let mut messages = Vec::new();
+        {
+            let mut folders = lock(&self.folders);
+            for folder in folders.values_mut() {
+                let available = folder.path.is_dir();
+                let display = folder.path.to_string_lossy();
+                if folder.watcher.is_some() && !available {
+                    // A watcher of a deleted folder stays silent even if the folder comes back
+                    folder.watcher = None;
+                    messages.push(format!(
+                        "Skipped watching, folder is unavailable: {display}"
+                    ));
+                } else if folder.watcher.is_none() && available {
+                    if let Ok(watcher) = self.start_watcher(&folder.path, Arc::clone(&folder.rules))
+                    {
+                        folder.watcher = Some(watcher);
+                        messages.push(format!("Watching folder: {display}"));
+                    }
+                }
+            }
+        }
+        for message in messages {
+            self.queue.log(&message);
+        }
     }
 }
 

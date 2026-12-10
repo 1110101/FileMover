@@ -7,7 +7,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::config::{ConfigError, ConfigStore, RuleData};
 use crate::file_manager::{
-    is_same_folder, FileObserverManager, FileQueueManager, LogFn, MoveRule, QueueStatus,
+    is_same_folder, remove_partial_copies, FileObserverManager, FileQueueManager, LogFn, MoveRule,
+    QueueStatus,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,6 +109,7 @@ impl FileMoverApp {
                 &data.extensions,
                 Arc::clone(&self.log),
             ));
+            remove_partial_copies(&rule.target_folder);
             self.attach_rule(&rule);
             rules.push(rule);
         }
@@ -155,9 +157,12 @@ impl FileMoverApp {
     }
 
     fn attach_rule(&self, rule: &Arc<MoveRule>) {
-        if rule.source_folder.exists() {
-            self.observers.add_rule(Arc::clone(rule));
-        }
+        self.observers.add_rule(Arc::clone(rule));
+    }
+
+    /// Picks up source folders that appeared or disappeared since the last check.
+    pub fn refresh_watchers(&self) {
+        self.observers.refresh_watchers();
     }
 
     pub fn add_rule<S: AsRef<str>>(
@@ -168,9 +173,12 @@ impl FileMoverApp {
     ) -> Result<(), AppError> {
         let mut rules = self.rules();
         let rule = self.build_rule(&rules, source_folder, target_folder, extensions, None)?;
-        rules.push(Arc::clone(&rule));
+        // The rule only becomes active once it is stored, so list and behavior never disagree
+        let mut updated = rules.clone();
+        updated.push(Arc::clone(&rule));
+        self.save_rules(&updated)?;
+        *rules = updated;
         self.attach_rule(&rule);
-        self.save_rules(&rules)?;
         drop(rules);
         self.log(&format!(
             "Added rule: {} -> {}",
@@ -199,10 +207,12 @@ impl FileMoverApp {
             extensions,
             Some(index),
         )?;
-        let old_rule = std::mem::replace(&mut rules[index], Arc::clone(&new_rule));
+        let mut updated = rules.clone();
+        let old_rule = std::mem::replace(&mut updated[index], Arc::clone(&new_rule));
+        self.save_rules(&updated)?;
+        *rules = updated;
         self.detach_rule(&old_rule);
         self.attach_rule(&new_rule);
-        self.save_rules(&rules)?;
         drop(rules);
         self.log(&format!(
             "Updated rule: {} -> {}",
@@ -218,9 +228,11 @@ impl FileMoverApp {
         if index >= rules.len() {
             return Ok(false);
         }
-        let rule = rules.remove(index);
+        let mut updated = rules.clone();
+        let rule = updated.remove(index);
+        self.save_rules(&updated)?;
+        *rules = updated;
         self.detach_rule(&rule);
-        self.save_rules(&rules)?;
         drop(rules);
         self.log(&format!(
             "Removed rule: {} -> {}",
@@ -317,9 +329,9 @@ impl FileMoverApp {
     }
 
     pub fn update_delay(&self, delay_minutes: u32) -> Result<(), AppError> {
+        self.config.save_delay(delay_minutes)?;
         self.delay_minutes.store(delay_minutes, Ordering::Relaxed);
         self.queue.update_delay(delay_minutes);
-        self.config.save_delay(delay_minutes)?;
         self.log(&format!("Wait time updated to {delay_minutes} minute(s)"));
         Ok(())
     }
@@ -353,8 +365,9 @@ impl FileMoverApp {
     }
 
     pub fn toggle_auto_move(&self) -> Result<bool, AppError> {
-        let enabled = !self.auto_move_enabled.fetch_xor(true, Ordering::SeqCst);
+        let enabled = !self.auto_move_enabled.load(Ordering::SeqCst);
         self.config.save_auto_move(enabled)?;
+        self.auto_move_enabled.store(enabled, Ordering::SeqCst);
         let status = if enabled { "enabled" } else { "disabled" };
         self.log(&format!("Automatic file moving {status}"));
         Ok(enabled)

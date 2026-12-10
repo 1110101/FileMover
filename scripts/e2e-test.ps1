@@ -372,6 +372,13 @@ try {
     Assert-That (Wait-Until { Test-Path (Join-Path $target "archive.zip") }) "finished download is moved automatically"
     Assert-That (-not (Test-Path (Join-Path $source "archive.zip"))) "download left the source folder"
 
+    Write-Host "Second start"
+    $second = Start-Process -FilePath $Exe -PassThru
+    Assert-That ($second.WaitForExit(5000)) "second start exits instead of running twice"
+    Assert-That (Wait-Until { $null -ne (Get-MainWindow) }) "second start shows the window of the running instance"
+    [FileMoverWin32]::Close((Get-MainWindow))
+    Assert-That (Wait-Until { $null -eq (Get-MainWindow) }) "window hides again"
+
     Write-Host "System tray"
     $hiddenWindow = [FileMoverWin32]::FindMainWindow($script:process.Id)
     Assert-That ($hiddenWindow -ne [IntPtr]::Zero -and [FileMoverWin32]::HasTrayIcon($hiddenWindow)) "tray icon is registered"

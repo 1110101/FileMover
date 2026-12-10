@@ -11,26 +11,29 @@ use filemover::{is_same_folder, FileMoverApp, LogFn, RegistryStore};
 use native_windows_gui as nwg;
 use winapi::shared::minwindef::{LPARAM, LRESULT};
 use winapi::shared::windef::{HBRUSH, HDC, HWND, RECT};
+use winapi::shared::winerror::ERROR_ALREADY_EXISTS;
 use winapi::um::commctrl::{
     CDDS_PREPAINT, CDIS_DISABLED, CDIS_FOCUS, CDIS_HOT, CDIS_SELECTED, CDRF_SKIPDEFAULT,
     NMCUSTOMDRAW, NM_CUSTOMDRAW, UDM_SETBUDDY, UDM_SETRANGE32, UDS_ARROWKEYS, UDS_NOTHOUSANDS,
     UDS_SETBUDDYINT,
 };
+use winapi::um::errhandlingapi::GetLastError;
 use winapi::um::libloaderapi::LoadLibraryW;
+use winapi::um::synchapi::CreateMutexW;
 use winapi::um::wingdi::{
     CreateSolidBrush, DeleteObject, SelectObject, SetBkColor, SetBkMode, SetTextColor, RGB,
     TRANSPARENT,
 };
 use winapi::um::winuser::{
     CreateWindowExW, DrawFocusRect, DrawTextW, FillRect, FrameRect, GetSysColor, GetSysColorBrush,
-    GetWindowLongPtrW, GetWindowTextW, InflateRect, RedrawWindow, RegisterWindowMessageW,
-    SendMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SetWindowTextW,
-    BS_GROUPBOX, COLOR_BTNFACE, DT_CENTER, DT_SINGLELINE, DT_VCENTER, EC_LEFTMARGIN,
-    EC_RIGHTMARGIN, EM_LINEFROMCHAR, EM_LINEINDEX, EM_REPLACESEL, EM_SETMARGINS, EM_SETSEL,
-    ES_AUTOVSCROLL, ES_MULTILINE, ES_READONLY, GWL_STYLE, HWND_BOTTOM, NMHDR, RDW_ALLCHILDREN,
-    RDW_ERASE, RDW_INVALIDATE, SB_BOTTOM, SS_CENTERIMAGE, SS_ENDELLIPSIS, SS_NOPREFIX,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WM_CTLCOLORSTATIC, WM_GETFONT,
-    WM_GETTEXTLENGTH, WM_NOTIFY, WM_SETFONT, WM_VSCROLL, WS_CHILD, WS_CLIPCHILDREN,
+    GetWindowLongPtrW, GetWindowTextW, InflateRect, PostMessageW, RedrawWindow,
+    RegisterWindowMessageW, SendMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
+    SetWindowTextW, BS_GROUPBOX, COLOR_BTNFACE, DT_CENTER, DT_SINGLELINE, DT_VCENTER,
+    EC_LEFTMARGIN, EC_RIGHTMARGIN, EM_LINEFROMCHAR, EM_LINEINDEX, EM_REPLACESEL, EM_SETMARGINS,
+    EM_SETSEL, ES_AUTOVSCROLL, ES_MULTILINE, ES_READONLY, GWL_STYLE, HWND_BOTTOM, HWND_BROADCAST,
+    NMHDR, RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE, SB_BOTTOM, SS_CENTERIMAGE, SS_ENDELLIPSIS,
+    SS_NOPREFIX, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WM_CTLCOLORSTATIC,
+    WM_GETFONT, WM_GETTEXTLENGTH, WM_NOTIFY, WM_SETFONT, WM_VSCROLL, WS_CHILD, WS_CLIPCHILDREN,
     WS_CLIPSIBLINGS, WS_EX_STATICEDGE, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
 
@@ -45,6 +48,7 @@ const EM_SETCHARFORMAT: u32 = 0x0444;
 const SCF_SELECTION: usize = 1;
 const CFM_BOLD: u32 = 0x0000_0001;
 const CFM_COLOR: u32 = 0x4000_0000;
+const CFM_FACE: u32 = 0x2000_0000;
 const CFE_BOLD: u32 = 0x0000_0001;
 
 #[repr(C)]
@@ -179,7 +183,7 @@ fn shade((r, g, b): Rgb, amount: i32) -> Rgb {
 
 enum UiMessage {
     Log(String),
-    MoveFinished { dry_run: bool },
+    MoveFinished { dry_run: bool, completed: bool },
 }
 
 /// Hands messages from worker threads to the UI thread and wakes its event loop.
@@ -310,6 +314,7 @@ pub fn run() -> Result<(), String> {
 
     // Explorer broadcasts this message after a restart, when all tray icons are gone
     let taskbar_created = unsafe { RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()) };
+    let show_window = show_window_message();
     let weak = Rc::downgrade(&gui);
     let raw_handler = nwg::bind_raw_event_handler(
         &gui.c.window.handle,
@@ -321,6 +326,10 @@ pub fn run() -> Result<(), String> {
                 WM_CTLCOLORSTATIC => gui.color_static(wparam as HDC, lparam as HWND),
                 _ if message == taskbar_created => {
                     gui.restore_tray_icon();
+                    None
+                }
+                _ if message == show_window => {
+                    gui.show_window();
                     None
                 }
                 _ => None,
@@ -338,6 +347,29 @@ pub fn run() -> Result<(), String> {
     nwg::unbind_event_handler(&handler);
     let _ = nwg::unbind_raw_event_handler(&raw_handler);
     Ok(())
+}
+
+fn instance_name() -> String {
+    RegistryStore::from_env().autostart_name().to_string()
+}
+
+fn show_window_message() -> u32 {
+    unsafe { RegisterWindowMessageW(wide(&format!("{}-ShowWindow", instance_name())).as_ptr()) }
+}
+
+/// Detects an instance that already runs for the same profile and asks it to
+/// show its window. Two instances would watch the same folders and move files twice.
+pub fn activate_running_instance() -> bool {
+    let name = wide(&format!("Local\\{}-Instance", instance_name()));
+    // The handle stays open on purpose, it marks this process as the running instance
+    let already_running = unsafe {
+        CreateMutexW(std::ptr::null_mut(), 0, name.as_ptr());
+        GetLastError() == ERROR_ALREADY_EXISTS
+    };
+    if already_running {
+        unsafe { PostMessageW(HWND_BROADCAST, show_window_message(), 0, 0) };
+    }
+    already_running
 }
 
 fn build_controls(app: &FileMoverApp) -> Result<Controls, nwg::NwgError> {
@@ -953,16 +985,21 @@ impl Gui {
         let hwnd = self.c.log_box.hwnd();
         let style = log_style(message);
         let line = wide(&format!("{}{message}\r\n", style.prefix));
+        // RichEdit switches the font for symbols and would keep the fallback for later lines
+        let mut face_name = [0u16; 32];
+        for (slot, unit) in face_name.iter_mut().zip("Segoe UI".encode_utf16()) {
+            *slot = unit;
+        }
         let format = CharFormat {
             size: std::mem::size_of::<CharFormat>() as u32,
-            mask: CFM_COLOR | CFM_BOLD,
+            mask: CFM_COLOR | CFM_BOLD | CFM_FACE,
             effects: if style.bold { CFE_BOLD } else { 0 },
             height: 0,
             offset: 0,
             text_color: colorref(style.color),
             charset: 0,
             pitch_and_family: 0,
-            face_name: [0; 32],
+            face_name,
         };
 
         unsafe {
@@ -991,13 +1028,23 @@ impl Gui {
         while let Ok(message) = self.messages.try_recv() {
             match message {
                 UiMessage::Log(text) => self.append_log(&text),
-                UiMessage::MoveFinished { dry_run: true } => {
-                    self.c.test_run_button.set_enabled(true);
-                    self.set_status(Status::Ok, "Test run complete. Check Activity Log.");
-                }
-                UiMessage::MoveFinished { dry_run: false } => {
-                    self.c.move_now_button.set_enabled(true);
-                    self.set_status(Status::Ok, "Files moved immediately");
+                UiMessage::MoveFinished { dry_run, completed } => {
+                    let button = if dry_run {
+                        &self.c.test_run_button
+                    } else {
+                        &self.c.move_now_button
+                    };
+                    button.set_enabled(true);
+                    match (completed, dry_run) {
+                        (false, _) => self.set_status(
+                            Status::Warning,
+                            "Another move is still running. Try again when it is done.",
+                        ),
+                        (true, true) => {
+                            self.set_status(Status::Ok, "Test run complete. Check Activity Log.")
+                        }
+                        (true, false) => self.set_status(Status::Ok, "Files moved immediately"),
+                    }
                 }
             }
         }
@@ -1066,7 +1113,10 @@ impl Gui {
                 self.update_rule_list();
                 self.set_status(Status::Ok, &status);
             }
-            Err(e) => self.set_status(Status::Error, &format!("Error saving rule: {e}")),
+            Err(e) => {
+                self.update_rule_list();
+                self.set_status(Status::Error, &format!("Error saving rule: {e}"));
+            }
         }
     }
 
@@ -1146,8 +1196,8 @@ impl Gui {
         let app = Arc::clone(&self.app);
         let sender = self.sender.clone();
         thread::spawn(move || {
-            app.move_now(dry_run);
-            sender.send(UiMessage::MoveFinished { dry_run });
+            let completed = app.move_now(dry_run).is_some();
+            sender.send(UiMessage::MoveFinished { dry_run, completed });
         });
     }
 

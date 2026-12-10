@@ -8,10 +8,11 @@ use std::sync::{Arc, Mutex};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use filemover::config::{ConfigStore, MemoryStore, RegistryStore, RuleData};
+use filemover::config::{ConfigError, ConfigStore, MemoryStore, RegistryStore, RuleData};
 use filemover::file_manager::{
-    abs_path, copy_then_remove, is_file_unlocked, is_same_folder, normalize_extension,
-    resolve_collision_path, FileQueueManager, LogFn, MoveRule,
+    abs_path, copy_then_remove, is_file_unlocked, is_same_folder, move_into_folder,
+    normalize_extension, remove_partial_copies, resolve_collision_path, FileQueueManager, LogFn,
+    MoveRule, PARTIAL_COPY_SUFFIX,
 };
 use filemover::{AppError, FileMoverApp};
 use tempfile::TempDir;
@@ -56,6 +57,60 @@ impl Fixture {
 
     fn logged(&self, needle: &str) -> bool {
         self.logs.lock().unwrap().iter().any(|m| m.contains(needle))
+    }
+}
+
+/// Removes an isolated registry profile even when an assertion fails halfway.
+struct ProfileGuard(RegistryStore);
+
+impl ProfileGuard {
+    fn new(name: &str) -> Self {
+        let profile = format!("cargo-test-{name}-{}", std::process::id());
+        let guard = Self(RegistryStore::for_profile(Some(&profile)));
+        guard.0.remove_profile().unwrap();
+        guard
+    }
+}
+
+impl Drop for ProfileGuard {
+    fn drop(&mut self) {
+        let _ = self.0.remove_profile();
+    }
+}
+
+/// Store whose rule list cannot be written, like a registry key without write access.
+struct ReadOnlyRules(MemoryStore);
+
+impl ConfigStore for ReadOnlyRules {
+    fn check_access(&self) -> Result<(), String> {
+        self.0.check_access()
+    }
+    fn load_rules(&self) -> Vec<RuleData> {
+        self.0.load_rules()
+    }
+    fn save_rules(&self, _rules: &[RuleData]) -> Result<(), ConfigError> {
+        Err(ConfigError("access denied".to_string()))
+    }
+    fn load_delay(&self) -> u32 {
+        self.0.load_delay()
+    }
+    fn save_delay(&self, delay_minutes: u32) -> Result<(), ConfigError> {
+        self.0.save_delay(delay_minutes)
+    }
+    fn load_auto_move(&self) -> bool {
+        self.0.load_auto_move()
+    }
+    fn save_auto_move(&self, enabled: bool) -> Result<(), ConfigError> {
+        self.0.save_auto_move(enabled)
+    }
+    fn is_autostart_enabled(&self) -> bool {
+        self.0.is_autostart_enabled()
+    }
+    fn enable_autostart(&self) -> Result<(), ConfigError> {
+        self.0.enable_autostart()
+    }
+    fn disable_autostart(&self) -> Result<bool, ConfigError> {
+        self.0.disable_autostart()
     }
 }
 
@@ -246,6 +301,14 @@ fn auto_move_off_ignores_new_files() {
     sleep(Duration::from_millis(700));
     assert!(f.src1.join("ignored.pdf").exists());
     assert!(app.get_queue_status().is_empty());
+
+    // The same watcher must react again, otherwise the checks above prove nothing
+    assert!(app.toggle_auto_move().unwrap());
+    write(&f.src1.join("seen.pdf"), "content");
+    assert!(wait_for(Duration::from_secs(5), || f
+        .dst1
+        .join("seen.pdf")
+        .exists()));
     app.shutdown();
 }
 
@@ -561,18 +624,103 @@ fn cross_volume_fallback_copies_then_removes() {
     let src = f.src1.join("big.bin");
     let dst = f.dst1.join("big.bin");
     write(&src, "payload");
+    write(
+        &f.dst1.join(format!("stale.bin.1-0{PARTIAL_COPY_SUFFIX}")),
+        "half",
+    );
+    remove_partial_copies(&f.dst1);
+    assert_eq!(fs::read_dir(&f.dst1).unwrap().count(), 0);
     let mut permissions = fs::metadata(&src).unwrap().permissions();
     permissions.set_readonly(true);
     fs::set_permissions(&src, permissions).unwrap();
 
-    copy_then_remove(&src, &dst).unwrap();
+    assert_eq!(copy_then_remove(&src, &f.dst1, "big.bin").unwrap(), dst);
     assert!(!src.exists());
     assert_eq!(fs::read_to_string(&dst).unwrap(), "payload");
+
+    write(&src, "second");
+    let renamed = copy_then_remove(&src, &f.dst1, "big.bin").unwrap();
+    assert_eq!(renamed, f.dst1.join("big (1).bin"));
+    assert_eq!(fs::read_to_string(&dst).unwrap(), "payload");
+    assert_eq!(fs::read_to_string(&renamed).unwrap(), "second");
+    assert_eq!(fs::read_dir(&f.dst1).unwrap().count(), 2);
 
     let mut permissions = fs::metadata(&dst).unwrap().permissions();
     #[allow(clippy::permissions_set_readonly_false)]
     permissions.set_readonly(false);
     fs::set_permissions(&dst, permissions).unwrap();
+}
+
+#[test]
+fn concurrent_moves_never_overwrite_each_other() {
+    let f = Fixture::new();
+    let workers: Vec<_> = (0..8)
+        .map(|i| {
+            let folder = f.src1.join(format!("batch{i}"));
+            fs::create_dir_all(&folder).unwrap();
+            let src = folder.join("same.txt");
+            write(&src, &format!("content {i}"));
+            let target = f.dst1.clone();
+            std::thread::spawn(move || move_into_folder(&src, &target, "same.txt").unwrap())
+        })
+        .collect();
+
+    let mut contents: Vec<String> = workers
+        .into_iter()
+        .map(|worker| fs::read_to_string(worker.join().unwrap()).unwrap())
+        .collect();
+    contents.sort();
+    let expected: Vec<String> = (0..8).map(|i| format!("content {i}")).collect();
+    assert_eq!(contents, expected);
+    assert_eq!(fs::read_dir(&f.dst1).unwrap().count(), 8);
+}
+
+#[test]
+fn failed_save_leaves_rules_unchanged() {
+    let f = Fixture::new();
+    let store = ReadOnlyRules(MemoryStore::new());
+    store
+        .0
+        .save_rules(&[RuleData {
+            source_folder: s(&f.src1).to_string(),
+            target_folder: s(&f.dst1).to_string(),
+            extensions: vec![".pdf".to_string()],
+        }])
+        .unwrap();
+    let app = FileMoverApp::new(Arc::new(store), f.log_fn()).unwrap();
+
+    assert!(app.add_rule(s(&f.src2), s(&f.dst2), &[".zip"]).is_err());
+    assert!(app
+        .update_rule(0, s(&f.src2), s(&f.dst2), &[".zip"])
+        .is_err());
+    assert!(app.remove_rule(0).is_err());
+
+    assert_eq!(app.rule_count(), 1);
+    assert_eq!(app.get_rule(0).unwrap().source_folder, s(&f.src1));
+    assert_eq!(app.watched_folder_count(), 1);
+    app.shutdown();
+}
+
+#[test]
+fn source_folder_that_appears_later_is_watched() {
+    let f = Fixture::new();
+    let late = f.src1.join("network-share");
+    let app = f.app();
+    app.update_delay(0).unwrap();
+    app.add_rule(s(&late), s(&f.dst1), &[".pdf"]).unwrap();
+    assert_eq!(app.watched_folder_count(), 0);
+
+    fs::create_dir_all(&late).unwrap();
+    app.refresh_watchers();
+    assert_eq!(app.watched_folder_count(), 1);
+    assert!(f.logged("Watching folder"));
+
+    write(&late.join("late.pdf"), "content");
+    assert!(wait_for(Duration::from_secs(5), || f
+        .dst1
+        .join("late.pdf")
+        .exists()));
+    app.shutdown();
 }
 
 #[test]
@@ -597,13 +745,13 @@ fn missing_source_folder_is_skipped() {
 
 #[test]
 fn registry_store_roundtrip_in_isolated_profile() {
-    let profile = format!("cargo-test-{}", std::process::id());
-    let store = RegistryStore::for_profile(Some(&profile));
+    let guard = ProfileGuard::new("roundtrip");
+    let store = &guard.0;
+    let profile = format!("cargo-test-roundtrip-{}", std::process::id());
     assert_eq!(
         store.config_key(),
         format!(r"Software\FileMover-{profile}\Config")
     );
-    store.remove_profile().unwrap();
 
     store.check_access().unwrap();
     assert!(store.load_rules().is_empty());
@@ -637,9 +785,8 @@ fn registry_store_roundtrip_in_isolated_profile() {
 
 #[test]
 fn registry_store_reads_rules_written_by_the_python_version() {
-    let profile = format!("cargo-test-legacy-{}", std::process::id());
-    let store = RegistryStore::for_profile(Some(&profile));
-    store.remove_profile().unwrap();
+    let guard = ProfileGuard::new("legacy");
+    let store = &guard.0;
 
     // json.dumps escapes non-ASCII characters and separates items with ", "
     let legacy = r#"[{"source_folder": "C:\\Users\\J\u00fcrgen\\Downloads", "target_folder": "C:\\Users\\J\u00fcrgen\\Downloads\\ZIP", "extensions": [".zip", ".7z"]}]"#;
@@ -657,9 +804,24 @@ fn registry_store_reads_rules_written_by_the_python_version() {
     assert_eq!(store.load_delay(), 7);
     assert!(!store.load_auto_move());
 
+    assert!(key.get_value::<String, _>("move_rules_backup").is_err());
+
+    // One unreadable entry must not cost the readable ones, and nothing is lost for good
+    let damaged =
+        r#"[{"source_folder": "C:\\In", "target_folder": "C:\\Out", "extensions": [".zip"]}, 42]"#;
+    key.set_value("move_rules", &damaged).unwrap();
+    assert_eq!(store.load_rules().len(), 1);
+    assert_eq!(
+        key.get_value::<String, _>("move_rules_backup").unwrap(),
+        damaged
+    );
+
     key.set_value("move_rules", &"not json").unwrap();
     assert!(store.load_rules().is_empty());
-    store.remove_profile().unwrap();
+    assert_eq!(
+        key.get_value::<String, _>("move_rules_backup").unwrap(),
+        "not json"
+    );
 }
 
 #[test]

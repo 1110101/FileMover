@@ -6,15 +6,16 @@ Dieses Dokument beschreibt die Architektur, Konventionen und Entwicklungsrichtli
 
 FileMover ist eine in Rust geschriebene Windows-Hintergrundanwendung zur automatisierten Organisation von Dateiverzeichnissen. Das Projekt besteht aus einer Bibliothek mit der gesamten Logik und einem Binary mit der Oberfläche.
 
-* **Hauptprozess (`src/main.rs`):** Installiert den Panic-Hook für das Crash-Log `filemover_crash.log` und startet die Oberfläche. DPI-Awareness, visuelle Stile und Versionsinformationen stammen aus dem eingebetteten Manifest, das `build.rs` zusammen mit dem Icon einbindet.
+* **Hauptprozess (`src/main.rs`):** Installiert den Panic-Hook für das Crash-Log `filemover_crash.log` und startet die Oberfläche. Ein benannter Mutex pro Profil verhindert einen zweiten Prozess. Der zweite Start fordert die laufende Instanz über eine registrierte Fensternachricht auf, ihr Fenster zu zeigen. DPI-Awareness, visuelle Stile und Versionsinformationen stammen aus dem eingebetteten Manifest, das `build.rs` zusammen mit dem Icon einbindet.
 * **Benutzeroberfläche (`src/gui.rs`):** Natives Win32-Fenster mit `native-windows-gui`, System-Tray-Icon mit Kontextmenü, sicherem Regel-Bearbeitungsmodus und manueller Positionierung der Controls in `layout`. Gruppenrahmen, Spin-Buttons, das farbige RichEdit-Log und die farbige Statuszeile entstehen als `RawControl` direkt über die Windows-API. Farbige Buttons zeichnet `draw_colored_button` über `NM_CUSTOMDRAW`. Hintergrund-Threads melden sich über einen Kanal und ein `Notice` beim UI-Thread, der als einziger Controls anfasst.
 * **Anwendungskern (`src/app.rs`):** `FileMoverApp` validiert Regeln, hält sie mit der Konfiguration synchron und führt manuelle Verschiebevorgänge sowie Testläufe aus.
 * **Konfiguration (`src/config.rs`):** Das Trait `ConfigStore` kapselt die Ablage. `RegistryStore` schreibt unter `HKCU\Software\FileMover\Config` und verwaltet den Autostart unter `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. Das Werteformat entspricht der früheren Python-Version, damit bestehende Installationen ihre Regeln behalten. `MemoryStore` ist die isolierte Ablage für Tests.
 * **Dateiverwaltung (`src/file_manager.rs`):**
-  * `FileObserverManager`: Betreibt einen `notify`-Watcher pro Quellverzeichnis. Mehrere Regeln für denselben Quellordner teilen sich diesen Watcher.
+  * `FileObserverManager`: Betreibt einen `notify`-Watcher pro Quellverzeichnis. Mehrere Regeln für denselben Quellordner teilen sich diesen Watcher. Ein Hintergrund-Thread startet alle 30 Sekunden Watcher für Quellordner, die erst später verfügbar werden.
   * `handle_event`: Verarbeitet Erstellungs-, Änderungs- und Umbenennungsereignisse. Letztere stellen sicher, dass abgeschlossene Browser-Downloads zuverlässig erkannt werden.
   * `FileQueueManager`: Verwaltet zeitverzögerte Aktionen in einem einzelnen Worker-Thread mit Wiederholungslogik für temporär gesperrte Dateien.
   * `MoveRule`: Führt Prüfungen auf Dateisperren, Erweiterungsfilter und automatische Kollisionsauflösung nach dem Muster `datei (1).ext` durch.
+  * `move_into_folder`: Benennt über `MoveFileExW` ohne Ersetzen um, damit gleichzeitige Verschiebungen nie eine Zieldatei überschreiben. Über Laufwerksgrenzen hinweg entsteht zuerst eine Kopie mit der Endung `.filemover-part`, die erst nach vollständigem Schreiben ihren endgültigen Namen erhält.
 
 ## Isolierte Profile
 

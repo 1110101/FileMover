@@ -104,6 +104,9 @@ begin
     // Kill any running instances
     Exec('taskkill', '/F /IM {#MyAppExeName} /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
 
+    // The autostart button of the application writes this value without the installer knowing
+    RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', '{#MyAppName}');
+
     // Clean up registry configuration (ask user first).
     // A silent uninstall keeps the configuration, because nobody can answer the question.
     if SuppressibleMsgBox('Do you want to remove all FileMover configuration data (rules, settings)?', mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES then

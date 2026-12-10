@@ -71,6 +71,10 @@ fn main() {
         std::process::exit(1);
     }));
 
+    if gui::activate_running_instance() {
+        return;
+    }
+
     if let Err(error) = gui::run() {
         report_fatal(&error, &error);
         std::process::exit(1);

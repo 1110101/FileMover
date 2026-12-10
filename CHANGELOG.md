@@ -23,11 +23,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **End-to-End Tests:** `scripts/e2e-test.ps1` drives the real window and tray icon, `scripts/installer-test.ps1` verifies installation, upgrade and removal with a test installer.
 - **Rule Validation:** A rule without any valid file extension is rejected.
 - **Edit Indicator:** The title of the rule form shows which rule is being edited.
+- **Single Instance:** A second start shows the window of the running FileMover instead of running twice.
+- **Late Source Folders:** A source folder that appears after the start, such as a network drive, is watched as soon as it is available.
+- **Screenshots:** The README and the project page show the real application window.
 
 ### Fixed
 - **Silent Uninstall:** The uninstaller no longer blocks on the configuration question when it runs silently and keeps the settings in that case.
 - **Crash Log Location:** The crash log falls back to `%LOCALAPPDATA%\FileMover` when the installation folder is not writable.
 - **Keyboard Navigation:** The Tab key moves through the controls in their visual order.
+- **Name Collisions:** Two moves that finish at the same moment can no longer replace each other's file in the target folder.
+- **Moves Across Drives:** A copy to another drive only gets its final name once it is complete, so an interrupted move leaves no truncated file.
+- **Damaged Rule List:** Unreadable entries no longer discard the readable rules, and the original value is kept as `move_rules_backup`.
+- **Failed Saves:** A rule change that cannot be stored is not applied, so the list always matches what FileMover does.
+- **Locked Files:** A file that another program only reads is no longer treated as locked.
+- **Uninstall:** An autostart entry created with the button in the application is removed as well.
 
 ### Compatibility
 - Rules, wait time and the AutoMove state are read from the same registry values as before, so an upgrade keeps the existing configuration.

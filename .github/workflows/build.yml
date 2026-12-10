@@ -60,6 +60,20 @@ jobs:
         echo "version=$VERSION" >> $GITHUB_OUTPUT
         echo "Building version: $VERSION"
         
+    - name: Check that the tag matches the project version
+      if: startsWith(github.ref, 'refs/tags/v')
+      shell: bash
+      run: |
+        TAG="${GITHUB_REF#refs/tags/v}"
+        CARGO=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+        FILE=$(tr -d '[:space:]' < VERSION)
+        NPM=$(node -p "require('./package.json').version")
+        echo "tag=$TAG Cargo.toml=$CARGO VERSION=$FILE package.json=$NPM"
+        if [ "$TAG" != "$CARGO" ] || [ "$TAG" != "$FILE" ] || [ "$TAG" != "$NPM" ]; then
+          echo "::error::Tag v$TAG does not match the version files"
+          exit 1
+        fi
+
     - name: Install Inno Setup
       if: startsWith(github.ref, 'refs/tags/v')
       run: |

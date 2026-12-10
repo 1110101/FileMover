@@ -11,11 +11,15 @@ An automated Windows system tray application that keeps your downloads folder or
 
 🇩🇪 **Auf Deutsch:** Eine Windows-Systray-Anwendung zum automatischen Sortieren und Verschieben von Dateien basierend auf Dateiendungen mit konfigurierbarer Verzögerung.
 
+![FileMover main window](screenshots/main-window.png)
+
 ---
 
 ## 🎯 Why This Exists
 
 I vibe coded this for me, as there was no other tool with that feature set. It works, the code is probably ugly, but we have 2026.
+
+Version 2.0 is a rewrite in Rust. The Python version shipped with a bundled interpreter, the new one is a single native executable below 1 MB that starts instantly. Rules and settings of a 1.x installation are picked up unchanged.
 
 ---
 
@@ -32,10 +36,11 @@ I vibe coded this for me, as there was no other tool with that feature set. It w
 - 🖥️ **System Tray Integration:** Runs quietly in the background with quick tray access.
 - 🔄 **Real-Time Monitoring:** Uses native Windows change notifications for real-time filesystem change detection.
 - 🪶 **Small and Native:** A single executable below 1 MB written in Rust without any runtime dependencies.
-- 🟢 **AutoMove & Test Run:** Toggle automatic moving on or off or run test mode before moving files.
-- ⏳ **Flexible Wait Timers:** Set custom delay times from 1 to 60 minutes per file.
-- 📁 **Multi-Rule Support:** Configure separate source and target rules with custom extension filters.
-- 🔒 **File Lock & Safety Checks:** Skips locked files currently in use and prevents identical source and target loops.
+- 🟢 **AutoMove and Test Run:** Toggle automatic moving on or off, or preview in a test run what would be moved.
+- ⏳ **Flexible Wait Timers:** Set the delay from 1 to 60 minutes and see which files are currently waiting.
+- 📁 **Multi-Rule Support:** Configure separate source and target rules with custom extension filters. Double click a rule to edit it.
+- 🔒 **Safety Checks:** Skips files in use and unfinished browser downloads, never overwrites an existing file but renames to `file (1).ext`, and rejects rules whose source and target are the same folder.
+- 📝 **Activity Log:** Color coded log of every move, skipped file and test run.
 - 🚀 **Windows Autostart:** Optional autostart with Windows startup.
 - 💾 **Registry Storage:** All settings are stored natively in HKEY_CURRENT_USER\Software\FileMover\Config.
 
@@ -44,10 +49,12 @@ I vibe coded this for me, as there was no other tool with that feature set. It w
 ## 📦 Installation
 
 ### Option 1: Installer
-Download `FileMover-2.0.0-Setup.exe` from [Releases](https://github.com/1110101/FileMover/releases) for a complete setup with Start Menu shortcuts and uninstaller support.
+Download `FileMover-2.0.0-Setup.exe` from [Releases](https://github.com/1110101/FileMover/releases) for a complete setup with Start Menu shortcuts and uninstaller support. It can be installed over a 1.x version.
 
 ### Option 2: Portable Executable
 Download `FileMover.exe` from [Releases](https://github.com/1110101/FileMover/releases) to run directly without installation.
+
+The builds are not code signed, so Windows SmartScreen may warn on the first start. Choose "More info" and then "Run anyway".
 
 ### Option 3: Building from Source
 ```bash
