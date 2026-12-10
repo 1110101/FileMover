@@ -4,1493 +4,786 @@
 	<meta charset="UTF-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1.0">
 
-	<!-- Primary Meta Tags -->
-	<title>FileMover: Keep Your Downloads Folder Organized Automatically</title>
-	<meta name="title" content="FileMover: Keep Your Downloads Folder Organized Automatically">
-	<meta name="description" content="Automatically organize your downloads folder! FileMover monitors downloads, waits for you to open files, then moves them to the right folders based on file type. Free Windows app with system tray integration.">
-	<meta name="keywords" content="Downloads Organizer, Downloads Folder, File Organizer, Windows App, System Tray, Downloads Manager, File Management, Rust, Automation, File Sorter, Auto Organize Downloads">
+	<title>FileMover: downloads that sort themselves, after a wait</title>
+	<meta name="description" content="FileMover is a small Windows tray app. It watches your Downloads folder, waits until you are done with a new file and then moves it to the folder for its type. Free and open source.">
 	<meta name="author" content="1110101">
 	<meta name="robots" content="index, follow">
+	<link rel="canonical" href="https://1110101.github.io/FileMover/">
 
-	<!-- Open Graph / Facebook -->
 	<meta property="og:type" content="website">
-	<meta property="og:url" content="https://github.com/1110101/FileMover">
-	<meta property="og:title" content="FileMover: Keep Your Downloads Folder Organized Automatically">
-	<meta property="og:description" content="Automatically organize your downloads folder! FileMover monitors downloads, waits for you to open files, then moves them to the right folders based on file type. Free and open source.">
+	<meta property="og:url" content="https://1110101.github.io/FileMover/">
+	<meta property="og:title" content="FileMover: downloads that sort themselves, after a wait">
+	<meta property="og:description" content="A small Windows tray app that moves each download to the folder for its type, a few minutes after it arrived.">
+	<meta property="og:image" content="https://1110101.github.io/FileMover/screenshots/main-window.png">
 	<meta property="og:site_name" content="FileMover">
+	<meta name="twitter:card" content="summary_large_image">
 
-	<!-- Twitter -->
-	<meta property="twitter:card" content="summary_large_image">
-	<meta property="twitter:url" content="https://github.com/1110101/FileMover">
-	<meta property="twitter:title" content="FileMover: Keep Your Downloads Folder Organized Automatically">
-	<meta property="twitter:description" content="Automatically organize your downloads folder! FileMover monitors downloads, waits for you to open files, then moves them to the right folders based on file type.">
+	<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M2 8a3 3 0 0 1 3-3h7l3 3h12a3 3 0 0 1 3 3v13a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3z' fill='%23f2b01e'/%3E%3Cpath d='M2 13h28v11a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3z' fill='%23ffd257'/%3E%3C/svg%3E">
+	<meta name="theme-color" content="#ffd257">
+	<meta name="color-scheme" content="light dark">
 
-	<!-- Favicon -->
-	<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📁</text></svg>">
-
-	<!-- Canonical URL -->
-	<link rel="canonical" href="https://github.com/1110101/FileMover">
-
-	<!-- Performance and security -->
-	<meta http-equiv="X-UA-Compatible" content="IE=edge">
-	<meta name="theme-color" content="#2196f3">
-	<meta name="color-scheme" content="dark light">
-
-	<!-- Preconnect to external resources for faster loading -->
-	<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
-	<link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
-	<link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
-	<link rel="dns-prefetch" href="https://cdnjs.cloudflare.com">
-
-	<!-- Bootstrap 5 CSS -->
-	<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-sRIl4kxILFvY47J16cr9ZwB07vP4J8+LH7qKQnuqkuIAvNWLzeN8tE5YBujZqJLB" crossorigin="anonymous">
-
-	<!-- Bootstrap Icons -->
-	<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
-
-	<!-- Schema.org Structured Data -->
 	<script type="application/ld+json">
 	{
 		"@context": "https://schema.org",
 		"@type": "SoftwareApplication",
 		"name": "FileMover",
-		"description": "Automatically organize your downloads folder! FileMover monitors downloads, waits for you to open files, then moves them to the right folders based on file type. Free Windows system tray application with MIT license.",
-		"url": "https://github.com/1110101/FileMover",
-		"author": {
-			"@type": "Person",
-			"name": "1110101"
-		},
+		"description": "Windows tray app that moves each download to the folder for its type after a configurable wait.",
+		"url": "https://1110101.github.io/FileMover/",
+		"author": { "@type": "Person", "name": "1110101" },
 		"applicationCategory": "UtilitiesApplication",
-		"operatingSystem": "Windows 10+",
+		"operatingSystem": "Windows 10, Windows 11",
 		"softwareVersion": "2.0.0",
-		"offers": {
-			"@type": "Offer",
-			"price": "0",
-			"priceCurrency": "USD"
-		},
-		"aggregateRating": {
-			"@type": "AggregateRating",
-			"ratingValue": "5.0",
-			"ratingCount": "1"
-		},
+		"offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
 		"license": "https://opensource.org/licenses/MIT"
 	}
 	</script>
 
 	<style>
 		:root {
-			--primary-gradient: linear-gradient(135deg, #2196f3 0%, #64b5f6 100%);
-			--secondary-gradient: linear-gradient(135deg, #1976d2 0%, #42a5f5 100%);
-			--blue: #2196f3;
-			--light-blue: #42a5f5;
-			--accent: #ff9800;
-			--purple: #9c27b0;
+			--page: #f5f6f7;
+			--surface: #ffffff;
+			--ink: #15181b;
+			--ink-soft: #4d555e;
+			--line: #d9dde2;
+			--folder: #ffd257;
+			--folder-deep: #f2b01e;
+			--folder-ink: #3b2c00;
+			--blue: #1565c0;
+			--blue-ink: #ffffff;
+			--green: #2e7d32;
+			--orange: #b84a00;
+
+			--radius-s: 4px;
+			--radius-m: 8px;
+			--radius-l: 14px;
+			--lift-1: 0 1px 2px rgba(21, 24, 27, 0.08), 0 2px 6px rgba(21, 24, 27, 0.06);
+			--lift-2: 0 2px 4px rgba(21, 24, 27, 0.08), 0 14px 34px rgba(21, 24, 27, 0.16);
+
+			--step--1: 0.875rem;
+			--step-0: 1.0625rem;
+			--step-1: 1.3125rem;
+			--step-2: 1.75rem;
+			--step-3: clamp(2rem, 1.5rem + 2vw, 2.75rem);
+			--step-4: clamp(2.6rem, 1.4rem + 4.4vw, 4.6rem);
+
+			--gutter: clamp(1.25rem, 4vw, 3rem);
+			--display: "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+			--text: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
 		}
+
+		@media (prefers-color-scheme: dark) {
+			:root {
+				--page: #000000;
+				--surface: #000000;
+				--ink: #f1f3f5;
+				--ink-soft: #a4adb7;
+				--line: #2b3036;
+				--blue: #6cb0f5;
+				--blue-ink: #001a33;
+				--green: #6fcf75;
+				--orange: #ffa25e;
+				--lift-1: 0 0 0 1px var(--line);
+				--lift-2: 0 0 0 1px var(--line);
+			}
+		}
+
+		*, *::before, *::after { box-sizing: border-box; }
+
+		html { scroll-behavior: smooth; }
 
 		body {
-			overflow-x: hidden;
+			margin: 0;
+			background: var(--page);
+			color: var(--ink);
+			font-family: var(--text);
+			font-size: var(--step-0);
+			line-height: 1.55;
+			-webkit-font-smoothing: antialiased;
 		}
 
-		/* Vanta background container */
-		#vanta-bg {
-			position: fixed;
-			top: 0;
-			left: 0;
-			width: 100%;
-			height: 100%;
-			z-index: -1;
+		h1, h2, h3 {
+			font-family: var(--display);
+			line-height: 1.05;
+			letter-spacing: -0.02em;
+			margin: 0;
 		}
 
-		/* Fixed Header Navigation on Scroll */
-		.site-nav {
-			position: fixed;
-			top: 0;
-			left: 0;
-			right: 0;
-			z-index: 1000;
-			height: 54px;
+		p { margin: 0; }
+
+		a { color: var(--blue); text-underline-offset: 0.18em; }
+
+		:focus-visible {
+			outline: 3px solid var(--blue);
+			outline-offset: 3px;
+			border-radius: var(--radius-s);
+		}
+
+		code {
+			font-family: inherit;
+			font-weight: 600;
+		}
+
+		.wrap {
+			width: min(100% - 2 * var(--gutter), 74rem);
+			margin-inline: auto;
+		}
+
+		.top {
 			display: flex;
 			align-items: center;
-			padding: 0 2rem;
-			background: transparent;
-			opacity: 0;
-			pointer-events: none;
-			transition: background 0.3s ease, border-bottom 0.3s ease, opacity 0.3s ease;
+			justify-content: space-between;
+			gap: 1rem;
+			padding-block: 1.1rem;
 		}
 
-		.site-nav.scrolled {
-			opacity: 1;
-			pointer-events: auto;
-			background: rgba(255, 255, 255, 0.95);
-			backdrop-filter: blur(12px);
-			border-bottom: 1px solid rgba(33, 150, 243, 0.15);
-			box-shadow: 0 4px 20px rgba(0, 0, 0, 0.05);
-		}
-
-		.nav-brand {
-			display: flex;
-			align-items: center;
-			gap: 0.6rem;
-			text-decoration: none;
-		}
-
-		.nav-mark {
-			width: 32px;
-			height: 32px;
-			background: var(--primary-gradient);
-			border-radius: 8px;
-			display: flex;
-			align-items: center;
-			justify-content: center;
-			flex-shrink: 0;
-			box-shadow: 0 2px 8px rgba(33, 150, 243, 0.3);
-		}
-
-		.nav-mark i {
-			color: #fff;
-			font-size: 1rem;
-		}
-
-		.nav-title {
-			font-size: 1.1rem;
-			font-weight: 700;
-			color: #1976d2;
-			letter-spacing: 0.01em;
-		}
-
-		.nav-spacer { flex: 1; }
-
-		.nav-github {
+		.brand {
 			display: inline-flex;
 			align-items: center;
-			gap: 0.4rem;
-			font-size: 0.9rem;
-			font-weight: 600;
-			color: #1976d2;
-			border: 1px solid rgba(25, 118, 210, 0.4);
-			border-radius: 50px;
-			padding: 0.35rem 1rem;
+			gap: 0.55rem;
+			font-family: var(--display);
+			font-weight: 700;
+			font-size: var(--step-1);
+			letter-spacing: -0.01em;
+			color: var(--ink);
 			text-decoration: none;
-			transition: all 0.2s ease;
 		}
 
-		.nav-github:hover {
-			background: #1976d2;
-			color: #fff;
-			border-color: #1976d2;
-		}
+		.brand svg { width: 1.5rem; height: 1.5rem; }
 
-		/* Hero section */
-		.hero-section {
-			min-height: 100vh;
-			display: flex;
+		.top nav { display: flex; gap: clamp(0.9rem, 3vw, 1.75rem); font-size: var(--step--1); }
+		.top nav a { color: var(--ink); text-decoration: none; font-weight: 600; }
+		.top nav a:hover { text-decoration: underline; }
+
+		.hero {
+			min-height: calc(100dvh - 4.2rem);
+			display: grid;
+			grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr);
+			gap: clamp(2rem, 5vw, 4.5rem);
 			align-items: center;
-			justify-content: center;
-			position: relative;
+			padding-block: clamp(1.5rem, 4vh, 3rem) clamp(3rem, 8vh, 5rem);
 		}
 
-		/* Custom text selection styling - subtle and elegant */
-		.hero-section ::selection {
-			background: rgba(33, 150, 243, 0.15);
-			color: inherit;
-		}
-
-		.hero-section ::-moz-selection {
-			background: rgba(33, 150, 243, 0.15);
-			color: inherit;
-		}
-
-		.hero-content {
-			background: rgba(255, 255, 255, 0.98);
-			backdrop-filter: blur(20px);
-			border-radius: 25px;
-			padding: 3.5rem;
-			box-shadow: 0 25px 80px rgba(33, 150, 243, 0.4);
-			max-width: 900px;
-			margin: 0 auto;
-			border: 1px solid rgba(255, 255, 255, 0.3);
-		}
-
-		/* Scroll Down Indicator */
-		.scroll-indicator {
-			position: absolute;
-			bottom: 2rem;
-			left: 50%;
-			transform: translateX(-50%);
-			text-align: center;
-			color: rgba(255, 255, 255, 0.8);
-			cursor: pointer;
-			z-index: 10;
-			transition: opacity 0.3s ease, visibility 0.3s ease;
-		}
-
-		.scroll-indicator.hidden {
-			opacity: 0;
-			visibility: hidden;
-		}
-
-		.scroll-indicator i {
-			font-size: 2rem;
-			display: block;
-			animation: bounce 2s infinite;
-		}
-
-		.scroll-indicator span {
-			display: block;
-			font-size: 0.9rem;
-			margin-top: 0.5rem;
-			text-shadow: 0 2px 4px rgba(0, 0, 0, 0.3);
-		}
-
-		@keyframes bounce {
-			0%, 20%, 50%, 80%, 100% {
-				transform: translateY(0);
-			}
-			40% {
-				transform: translateY(-10px);
-			}
-			60% {
-				transform: translateY(-5px);
-			}
-		}
-
-		.hero-title {
-			font-size: 3.2rem;
-			font-weight: 800;
-			background: var(--primary-gradient);
-			-webkit-background-clip: text;
-			-webkit-text-fill-color: transparent;
-			background-clip: text;
-			margin-bottom: 1.5rem;
-			line-height: 1.3;
-			text-align: center;
-		}
-
-		.hero-title i {
-			display: inline-block;
-			margin-right: 0.5rem;
-		}
-
-		.hero-subtitle {
-			font-size: 1.3rem;
-			color: #555;
-			margin-bottom: 2rem;
-		}
-
-		.ai-badge {
-			display: inline-block;
-			background: linear-gradient(135deg, rgba(139, 92, 246, 0.15), rgba(167, 139, 250, 0.15));
-			color: #7c3aed;
-			padding: 0.5rem 1rem;
-			border-radius: 20px;
-			font-size: 0.9rem;
-			font-weight: 600;
-			margin-bottom: 1.5rem;
-			border: 1px solid rgba(124, 58, 237, 0.3);
-		}
-
-		/* Main Use Case Section */
-		.main-usecase-section {
-			position: relative;
-			padding: 4rem 0;
-			background: linear-gradient(180deg, rgba(255, 255, 255, 0.95) 0%, rgba(245, 250, 255, 0.95) 100%);
-		}
-
-		/* Screenshots Section */
-		.screenshots-section {
-			position: relative;
-			padding: 4rem 0 3rem 0;
-			background: linear-gradient(180deg, rgba(245, 250, 255, 0.95) 0%, rgba(255, 255, 255, 0.95) 100%);
-		}
-
-		.screenshot-img {
-			width: 100%;
-			height: auto;
-			border-radius: 12px;
-			box-shadow: 0 10px 40px rgba(25, 118, 210, 0.2);
-			border: 1px solid rgba(33, 150, 243, 0.2);
-			transition: transform 0.3s ease, box-shadow 0.3s ease;
-			cursor: pointer;
-		}
-
-		.screenshot-img:hover {
-			transform: translateY(-5px);
-			box-shadow: 0 15px 50px rgba(25, 118, 210, 0.3);
-		}
-
-		.screenshot-container {
-			background: white;
-			border-radius: 15px;
-			padding: 1.5rem;
-			box-shadow: 0 5px 20px rgba(0, 0, 0, 0.08);
-			transition: all 0.3s ease;
-		}
-
-		.screenshot-container:hover {
-			box-shadow: 0 8px 30px rgba(0, 0, 0, 0.12);
-		}
-
-		.screenshot-caption {
-			margin-top: 1rem;
-			font-weight: 600;
-			color: #1976d2;
-			font-size: 1.1rem;
-		}
-
-		.screenshot-description {
-			color: #666;
-			font-size: 0.9rem;
-			margin-top: 0.25rem;
-		}
-
-		.main-usecase-card {
-			background: white;
-			border-radius: 20px;
-			padding: 3rem;
-			box-shadow: 0 20px 60px rgba(33, 150, 243, 0.2);
-			border: 2px solid rgba(33, 150, 243, 0.1);
-		}
-
-		.usecase-badge {
-			display: inline-block;
-			background: linear-gradient(135deg, #ff9800 0%, #ffc107 100%);
-			color: white;
-			padding: 0.5rem 1rem;
-			border-radius: 20px;
-			font-size: 0.85rem;
+		.hero h1 {
+			font-size: var(--step-4);
 			font-weight: 700;
-			margin-bottom: 1.5rem;
-			box-shadow: 0 4px 15px rgba(255, 152, 0, 0.3);
+			letter-spacing: -0.035em;
+			line-height: 0.98;
+			text-wrap: balance;
 		}
 
-		.how-it-works-box {
-			background: linear-gradient(135deg, rgba(33, 150, 243, 0.05) 0%, rgba(66, 165, 245, 0.05) 100%);
-			border-radius: 15px;
-			padding: 2rem;
-			border: 1px solid rgba(33, 150, 243, 0.15);
-			width: 100%;
-			display: flex;
-			flex-direction: column;
-		}
-
-		.workflow-steps {
-			display: flex;
-			flex-direction: column;
-			gap: 0;
-			flex: 1;
-		}
-
-		.folder-decoration-line {
-			margin-top: 2rem;
-			padding-top: 1.5rem;
-			border-top: 1px solid rgba(33, 150, 243, 0.15);
-			display: flex;
-			justify-content: space-around;
-			align-items: center;
-			opacity: 0.2;
-		}
-
-		.folder-decoration-line i {
-			font-size: 2rem;
-			color: #1976d2;
-		}
-
-		.workflow-step {
-			display: flex;
-			align-items: flex-start;
-			gap: 1rem;
-			padding: 0.75rem 0;
-		}
-
-		.step-icon {
-			width: 40px;
-			height: 40px;
-			background: var(--primary-gradient);
-			border-radius: 50%;
-			display: flex;
-			align-items: center;
-			justify-content: center;
-			color: white;
-			font-weight: 700;
-			flex-shrink: 0;
-			box-shadow: 0 4px 10px rgba(33, 150, 243, 0.3);
-		}
-
-		.step-desc {
-			flex: 1;
-			padding-top: 0.4rem;
-		}
-
-		.step-desc strong {
-			color: #1976d2;
-			font-size: 1.05rem;
-		}
-
-		.workflow-arrow {
-			text-align: center;
-			color: #42a5f5;
-			font-size: 1.5rem;
-			margin: 0.25rem 0;
-			margin-left: 20px;
-		}
-
-		.example-rule {
-			background: white;
-			padding: 0.75rem 1rem;
-			border-radius: 8px;
-			border: 1px solid #e0e0e0;
-			font-size: 0.95rem;
-			font-weight: 500;
-		}
-
-		.example-setup-box {
-			background: white;
-			border-radius: 15px;
-			padding: 2rem;
-			border: 2px solid rgba(33, 150, 243, 0.2);
-			box-shadow: 0 10px 30px rgba(33, 150, 243, 0.1);
-			width: 100%;
-			display: flex;
-			flex-direction: column;
-		}
-
-		.setup-rules {
-			display: flex;
-			flex-direction: column;
-			gap: 1rem;
-			flex: 1;
-		}
-		
-		.example-setup-box .result-pop-box {
+		.hero .lede {
 			margin-top: 1.5rem;
+			font-size: var(--step-1);
+			line-height: 1.45;
+			max-width: 34ch;
 		}
 
-		/* Windows Vista Smooth Glossy Glass & Animated Shine */
-		.result-pop-box {
-			position: relative;
-			overflow: hidden;
-			background: linear-gradient(135deg, #10b981 0%, #059669 60%, #047857 100%);
-			color: #ffffff;
-			border-radius: 14px;
-			padding: 1.25rem 1.5rem;
-			box-shadow: 0 8px 25px rgba(16, 185, 129, 0.35), inset 0 1px 1px rgba(255, 255, 255, 0.5);
-			border: 1px solid rgba(255, 255, 255, 0.2);
-			transition: transform 0.25s ease, box-shadow 0.25s ease;
-		}
-
-		/* Vista Sheen Highlight (Smooth, no center crease) */
-		.result-pop-box::before {
-			content: '';
-			position: absolute;
-			top: 0;
-			left: 0;
-			right: 0;
-			height: 100%;
-			background: linear-gradient(180deg, rgba(255, 255, 255, 0.2) 0%, rgba(255, 255, 255, 0.0) 70%);
-			pointer-events: none;
-		}
-
-		/* Moving Shiny Light Sweep */
-		.result-pop-box::after {
-			content: '';
-			position: absolute;
-			top: -50%;
-			left: -60%;
-			width: 50%;
-			height: 200%;
-			background: linear-gradient(
-				90deg,
-				transparent 0%,
-				rgba(255, 255, 255, 0.05) 30%,
-				rgba(255, 255, 255, 0.45) 50%,
-				rgba(255, 255, 255, 0.05) 70%,
-				transparent 100%
-			);
-			transform: rotate(25deg);
-			animation: vistaShine 3.5s infinite ease-in-out;
-			pointer-events: none;
-		}
-
-		@keyframes vistaShine {
-			0% { left: -70%; }
-			40% { left: 140%; }
-			100% { left: 140%; }
-		}
-
-		.result-pop-box:hover {
-			transform: translateY(-2px);
-			box-shadow: 0 12px 32px rgba(16, 185, 129, 0.55), inset 0 1px 2px rgba(255, 255, 255, 0.8);
-		}
-
-		.result-pop-box-content {
-			position: relative;
-			z-index: 2;
+		.actions {
 			display: flex;
-			flex-direction: column;
-			align-items: center;
-			justify-content: center;
-			text-align: center;
-			gap: 0.5rem;
-		}
-
-		.result-pop-badge {
-			background: rgba(255, 255, 255, 0.25);
-			backdrop-filter: blur(4px);
-			height: 32px;
-			display: inline-flex;
-			align-items: center;
-			justify-content: center;
-			padding: 0 0.9rem;
-			border-radius: 20px;
-			font-size: 0.85rem;
-			font-weight: 800;
-			letter-spacing: 0.05em;
-			text-transform: uppercase;
-			box-shadow: 0 2px 6px rgba(0, 0, 0, 0.1);
-		}
-
-		.setup-rule {
-			background: linear-gradient(135deg, rgba(33, 150, 243, 0.03) 0%, rgba(66, 165, 245, 0.03) 100%);
-			padding: 1rem;
-			border-radius: 10px;
-			border: 1px solid rgba(33, 150, 243, 0.1);
-			transition: transform 0.2s ease, box-shadow 0.2s ease;
-		}
-
-		.setup-rule:hover {
-			transform: translateX(5px);
-			box-shadow: 0 4px 15px rgba(33, 150, 243, 0.15);
-		}
-
-		.rule-header {
-			display: flex;
-			align-items: center;
+			flex-wrap: wrap;
 			gap: 0.75rem;
-			margin-bottom: 0.25rem;
+			margin-top: 2rem;
 		}
 
-		.rule-arrow {
-			color: #1976d2;
-			font-weight: 700;
-			font-size: 1.2rem;
-		}
-
-		.rule-target {
-			color: #1976d2;
-			font-weight: 600;
-			font-size: 1.05rem;
-		}
-
-		/* Feature cards */
-		.feature-section {
-			position: relative;
-			padding: 5rem 0;
-			background: linear-gradient(180deg, rgba(10, 15, 30, 0.75) 0%, rgba(10, 15, 30, 0.4) 75%);
-		}
-
-		.feature-card {
-			background: white;
-			border-radius: 15px;
-			padding: 2rem;
-			height: 100%;
-			transition: transform 0.3s ease, box-shadow 0.3s ease;
-			border: 1px solid rgba(0, 0, 0, 0.1);
-		}
-
-		.feature-card:hover {
-			transform: translateY(-10px);
-			box-shadow: 0 15px 40px rgba(0, 0, 0, 0.15);
-		}
-
-		.feature-icon {
-			width: 70px;
-			height: 70px;
-			background: var(--primary-gradient);
-			border-radius: 15px;
-			display: flex;
-			align-items: center;
-			justify-content: center;
-			margin-bottom: 1.5rem;
-		}
-
-		.feature-icon i {
-			font-size: 2rem;
-			color: white;
-		}
-
-		.feature-title {
-			font-size: 1.5rem;
-			font-weight: 700;
-			margin-bottom: 1rem;
-			color: #333;
-		}
-
-		.feature-text {
-			color: #666;
-			line-height: 1.6;
-		}
-
-		.feature-list {
-			list-style: none;
-			padding-left: 0;
-			margin-bottom: 0;
-		}
-
-		.feature-list li {
-			padding: 0.4rem 0;
-			color: #555;
-		}
-
-		.feature-list li:before {
-			content: "✓ ";
-			color: #2196f3;
-			font-weight: bold;
-			font-size: 1.2rem;
-			margin-right: 0.5rem;
-		}
-
-		/* CTA Section */
-		.cta-section {
-			position: relative;
-			padding: 5rem 0;
-			background: linear-gradient(180deg, rgba(10, 15, 30, 0.75) 0%, rgba(10, 15, 30, 0.85) 100%);
-		}
-
-		.cta-box {
-			background: var(--secondary-gradient);
-			border-radius: 20px;
-			padding: 4rem 2rem;
-			text-align: center;
-			color: white;
-			box-shadow: 0 20px 60px rgba(33, 150, 243, 0.4);
-		}
-
-		.cta-title {
-			font-size: 2.5rem;
-			font-weight: 800;
-			margin-bottom: 1rem;
-		}
-
-		.cta-text {
-			font-size: 1.2rem;
-			margin-bottom: 2rem;
-			opacity: 0.95;
-		}
-
-		/* Buttons */
-		.btn-primary-custom,
-		.btn-success-custom,
-		.btn-outline-custom {
-			padding: 0.875rem 2rem;
-			font-size: 1.1rem;
-			font-weight: 600;
-			border-radius: 50px;
-			transition: all 0.3s ease;
+		.button {
 			display: inline-flex;
 			align-items: center;
-			justify-content: center;
-			gap: 0.5rem;
-			line-height: 1.5;
-		}
-
-		.btn-primary-custom {
-			background: var(--primary-gradient);
-			border: none;
-			box-shadow: 0 5px 15px rgba(33, 150, 243, 0.5);
-			color: white;
-		}
-
-		.btn-primary-custom:hover {
-			transform: translateY(-3px);
-			box-shadow: 0 10px 25px rgba(66, 165, 245, 0.7);
-			color: white;
-		}
-
-		.btn-success-custom {
-			background: linear-gradient(135deg, #10b981 0%, #059669 100%);
-			border: none;
-			box-shadow: 0 5px 15px rgba(16, 185, 129, 0.5);
-			color: white;
-		}
-
-		.btn-success-custom:hover {
-			transform: translateY(-3px);
-			box-shadow: 0 10px 25px rgba(5, 150, 105, 0.7);
-			color: white;
-		}
-
-		.btn-outline-custom {
-			border: 2px solid white;
-			color: white;
-			background: transparent;
-		}
-
-		.btn-outline-custom:hover {
-			background: white;
-			color: #2196f3;
-			transform: translateY(-3px);
-		}
-
-		.btn-outline-dark {
-			border: 2px solid #333;
-			color: #333;
-			background: transparent;
-			padding: 0.875rem 2rem;
-			font-size: 1.1rem;
+			padding: 0.8rem 1.25rem;
+			border-radius: var(--radius-m);
+			border: 1px solid transparent;
+			font: inherit;
 			font-weight: 600;
-			border-radius: 50px;
-			transition: all 0.3s ease;
-			display: inline-flex;
-			align-items: center;
-			justify-content: center;
-			gap: 0.5rem;
-			line-height: 1.5;
-		}
-
-		.btn-outline-dark:hover {
-			background: #333;
-			color: white;
-			transform: translateY(-3px);
-		}
-
-		.btn-light {
-			background: white;
-			color: #2196f3;
-			border: 2px solid white;
-			padding: 0.875rem 2rem;
-			font-size: 1.1rem;
-			font-weight: 600;
-			border-radius: 50px;
-			transition: all 0.3s ease;
-			display: inline-flex;
-			align-items: center;
-			justify-content: center;
-			gap: 0.5rem;
-			line-height: 1.5;
-		}
-
-		.btn-light:hover {
-			background: transparent;
-			color: white;
-			border-color: white;
-			transform: translateY(-3px);
-		}
-
-		/* How-to Section */
-		.how-to-section {
-			position: relative;
-			padding: 5rem 0;
-			background: linear-gradient(180deg, rgba(10, 15, 30, 0.85) 0%, rgba(10, 15, 30, 0.75) 100%);
-		}
-
-		.section-title-dark {
-			color: #ffffff !important;
-			text-shadow: 0 2px 20px rgba(0, 0, 0, 0.8);
-			font-weight: 800 !important;
-		}
-
-		.section-subtitle-dark {
-			color: #ffffff !important;
-			opacity: 0.95;
-		}
-
-		.step-number {
-			width: 60px;
-			height: 60px;
-			background: var(--secondary-gradient);
-			border-radius: 50%;
-			display: flex;
-			align-items: center;
-			justify-content: center;
-			font-size: 1.8rem;
-			font-weight: 800;
-			color: white;
-			margin-bottom: 1rem;
-		}
-
-		.step-title {
-			font-size: 1.5rem;
-			font-weight: 800;
-			color: #90caf9;
-			margin-bottom: 1rem;
-			text-shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
-		}
-
-		.step-content {
-			color: #ffffff;
-			line-height: 1.8;
-			font-size: 1.05rem;
-		}
-
-		.step-content strong {
-			color: #ffffff;
-			font-weight: 700;
-		}
-
-		.step-content a {
-			color: #90caf9;
 			text-decoration: none;
+			cursor: pointer;
+		}
+
+		.button.primary { background: var(--blue); color: var(--blue-ink); box-shadow: var(--lift-1); }
+		.button.primary:hover { filter: brightness(1.1); }
+		.button.quiet { background: transparent; color: var(--ink); border-color: var(--ink); }
+		.button.quiet:hover { background: var(--ink); color: var(--page); }
+
+		.fineprint {
+			margin-top: 1rem;
+			font-size: var(--step--1);
+			color: var(--ink-soft);
+			max-width: 44ch;
+		}
+
+		/* The demo sits inside a folder shape, the tab carries the folder name */
+
+		.folder {
+			position: relative;
+			margin-top: 2.2rem;
+			padding: clamp(0.9rem, 2vw, 1.4rem);
+			background: var(--folder);
+			border-radius: 0 var(--radius-l) var(--radius-l) var(--radius-l);
+			box-shadow: var(--lift-2);
+		}
+
+		.folder::before {
+			content: "";
+			position: absolute;
+			left: 0;
+			bottom: 100%;
+			width: 42%;
+			height: 2.2rem;
+			background: var(--folder-deep);
+			border-radius: var(--radius-l) var(--radius-l) 0 0;
+			clip-path: polygon(0 0, 78% 0, 100% 100%, 0 100%);
+		}
+
+		.folder-label {
+			position: absolute;
+			left: 1.1rem;
+			bottom: calc(100% + 0.42rem);
+			font-size: var(--step--1);
 			font-weight: 700;
-			text-shadow: 0 1px 5px rgba(0, 0, 0, 0.5);
+			color: var(--folder-ink);
 		}
 
-		.step-content a:hover {
-			color: #bbdefb;
-			text-decoration: underline;
+		.demo {
+			display: grid;
+			grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+			gap: 0.75rem;
 		}
 
-		.step-content ul {
-			color: #ffffff;
+		.pane {
+			background: var(--surface);
+			color: var(--ink);
+			border-radius: var(--radius-m);
+			box-shadow: var(--lift-1);
+			min-height: 19.5rem;
+			overflow: hidden;
 		}
 
-		.step-content ul li {
-			margin-bottom: 0.5rem;
+		.pane h2 {
+			font-family: var(--text);
+			font-size: var(--step--1);
+			font-weight: 700;
+			letter-spacing: 0;
+			line-height: 1.3;
+			padding: 0.7rem 0.9rem;
+			border-bottom: 1px solid var(--line);
 		}
 
-		.step-content p {
-			color: #ffffff;
-			margin-bottom: 1rem;
+		.rows, .targets { list-style: none; margin: 0; padding: 0; }
+
+		.row {
+			display: grid;
+			grid-template-columns: 1.4rem minmax(0, 1fr) auto;
+			column-gap: 0.6rem;
+			align-items: center;
+			padding: 0.6rem 0.9rem 0.7rem;
+			border-bottom: 1px solid var(--line);
+			font-size: var(--step--1);
+			transition: transform 0.45s ease, opacity 0.45s ease;
 		}
 
-		.step-content code {
-			background: rgba(66, 165, 245, 0.25);
-			color: #90caf9;
-			padding: 0.3rem 0.6rem;
-			border-radius: 4px;
-			font-family: 'Courier New', monospace;
+		.row.leaving { transform: translateX(40%); opacity: 0; }
+		.row.arriving { animation: arrive 0.35s ease; }
+
+		@keyframes arrive {
+			from { transform: translateY(-0.6rem); opacity: 0; }
+		}
+
+		.row svg, .target svg { width: 1.25rem; height: 1.25rem; flex: none; }
+
+		.row .name {
 			font-weight: 600;
+			white-space: nowrap;
+			overflow: hidden;
+			text-overflow: ellipsis;
 		}
 
-		.code-box {
-			background: #0f172a;
-			color: #ffffff;
-			padding: 1.5rem;
-			border-radius: 10px;
-			margin: 1rem 0;
-			font-family: 'Courier New', monospace;
-			font-size: 1rem;
-			border: 2px solid rgba(66, 165, 245, 0.4);
-			font-weight: 500;
-			line-height: 1.8;
-			overflow-x: auto;
+		.row .state {
+			font-variant-numeric: tabular-nums;
+			color: var(--ink-soft);
 			white-space: nowrap;
 		}
 
-		/* Footer */
-		.footer {
-			position: relative;
-			background: rgba(255, 255, 255, 0.95);
-			padding: 2rem 0;
-			text-align: center;
-			color: #666;
+		.row .state.waiting { color: var(--blue); font-weight: 600; }
+		.row .state.busy { color: var(--orange); font-weight: 600; }
+
+		.row .bar {
+			grid-column: 2 / -1;
+			height: 3px;
+			margin-top: 0.4rem;
+			background: var(--line);
+			border-radius: 2px;
+			overflow: hidden;
 		}
 
-		.footer a {
-			color: #2196f3;
-			text-decoration: none;
-			font-weight: 600;
+		.row .bar i { display: block; height: 100%; width: 0; background: var(--blue); }
+		.row .bar.busy i { background: var(--orange); width: 100%; opacity: 0.55; }
+		.row .bar.idle { visibility: hidden; }
+
+		.target {
+			padding: 0.6rem 0.9rem;
+			border-bottom: 1px solid var(--line);
+			font-size: var(--step--1);
 		}
 
-		.footer a:hover {
-			text-decoration: underline;
+		.target header { display: flex; align-items: center; gap: 0.5rem; font-weight: 700; }
+		.target .count { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--ink-soft); font-weight: 600; }
+		.target ul { list-style: none; margin: 0.25rem 0 0 1.75rem; padding: 0; color: var(--green); font-weight: 600; }
+		.target li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+		.target li.fresh { animation: arrive 0.35s ease; }
+
+		.demo-foot {
+			display: flex;
+			flex-wrap: wrap;
+			align-items: center;
+			gap: 0.75rem 1rem;
+			margin-top: 0.9rem;
+			color: var(--folder-ink);
+			font-size: var(--step--1);
 		}
 
-		/* Responsive */
-		@media (max-width: 992px) {
-			.hero-title {
-				font-size: 2.5rem;
-			}
-
-			.main-usecase-card {
-				padding: 2rem;
-			}
+		.demo-foot button {
+			font: inherit;
+			font-weight: 700;
+			padding: 0.5rem 0.9rem;
+			border-radius: var(--radius-m);
+			border: 1px solid var(--folder-ink);
+			background: var(--folder-ink);
+			color: var(--folder);
+			cursor: pointer;
 		}
 
-		@media (max-width: 768px) {
-			.hero-title {
-				font-size: 1.8rem;
-			}
+		.demo-foot button:hover { background: transparent; color: var(--folder-ink); }
 
-			.hero-subtitle {
-				font-size: 1.1rem;
-			}
+		main > section { padding-block: clamp(3.5rem, 9vw, 7rem); border-top: 1px solid var(--line); }
 
-			.hero-content {
-				padding: 2rem;
-			}
+		.section-head { max-width: 46rem; }
+		.section-head h2 { font-size: var(--step-3); font-weight: 700; text-wrap: balance; }
+		.section-head p { margin-top: 1rem; color: var(--ink-soft); max-width: 62ch; }
 
-			.cta-title {
-				font-size: 2rem;
-			}
+		/* Column widths follow the time each phase takes */
 
-			.main-usecase-card {
-				padding: 1rem;
-			}
+		.timeline {
+			list-style: none;
+			margin: clamp(2.5rem, 6vw, 4rem) 0 0;
+			padding: 0;
+			display: grid;
+			grid-template-columns: 1fr 2.2fr 1fr;
+			border-top: 3px solid var(--ink);
+		}
 
-			.workflow-arrow {
-				margin-left: 0;
-			}
+		.timeline li { position: relative; padding: 1.4rem 1.5rem 0 0; }
 
-			.main-usecase-section {
-				padding: 2rem 0;
-			}
+		.timeline li::before {
+			content: "";
+			position: absolute;
+			left: 0;
+			top: -3px;
+			width: 3px;
+			height: 1.1rem;
+			background: var(--ink);
+		}
 
-			.main-usecase-section .container {
-				padding-left: 0.5rem;
-				padding-right: 0.5rem;
-			}
+		.timeline li:nth-child(2) { background: linear-gradient(var(--folder), var(--folder)) 0 0 / 100% 0.55rem no-repeat; }
 
-			.main-usecase-section .col-lg-11 {
-				padding-left: 0;
-				padding-right: 0;
-			}
+		.timeline time {
+			display: block;
+			font-family: var(--display);
+			font-size: var(--step-2);
+			font-weight: 700;
+			letter-spacing: -0.02em;
+			font-variant-numeric: tabular-nums;
+			margin-top: 0.35rem;
+		}
 
-			.how-it-works-box,
-			.example-setup-box {
-				padding: 1rem;
-				border-radius: 10px;
-			}
+		.timeline h3 { font-size: var(--step-1); font-weight: 700; margin-top: 0.5rem; line-height: 1.2; }
+		.timeline p { margin-top: 0.5rem; color: var(--ink-soft); max-width: 46ch; }
 
-			.scroll-indicator {
-				display: none;
-			}
+		.shots {
+			display: grid;
+			grid-template-columns: repeat(12, minmax(0, 1fr));
+			margin-top: clamp(2.5rem, 6vw, 4rem);
+			row-gap: 2rem;
+		}
 
-			.code-box {
-				font-size: 0.85rem;
-				padding: 1rem;
-			}
+		.shots figure { margin: 0; }
+		.shots figure:first-child { grid-column: 1 / span 7; grid-row: 1; }
+		.shots figure:last-child { grid-column: 6 / span 7; grid-row: 1; margin-top: 32%; }
+
+		.shots img {
+			display: block;
+			width: 100%;
+			height: auto;
+			border-radius: var(--radius-m);
+			box-shadow: var(--lift-2);
+		}
+
+		.shots figcaption {
+			margin-top: 0.9rem;
+			font-size: var(--step--1);
+			color: var(--ink-soft);
+			max-width: 44ch;
+		}
+
+		.shots figure:last-child figcaption { margin-left: auto; text-align: right; }
+
+		.facts {
+			margin: clamp(2.5rem, 6vw, 4rem) 0 0;
+			display: grid;
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+			column-gap: clamp(2rem, 6vw, 5rem);
+		}
+
+		.facts div { padding-block: 1.25rem; border-top: 1px solid var(--line); }
+		.facts dt { font-family: var(--display); font-weight: 700; font-size: var(--step-1); letter-spacing: -0.01em; }
+		.facts dd { margin: 0.35rem 0 0; color: var(--ink-soft); max-width: 52ch; }
+
+		.install {
+			display: grid;
+			grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+			gap: clamp(2rem, 6vw, 5rem);
+			margin-top: clamp(2rem, 5vw, 3rem);
+		}
+
+		.install h3 { font-size: var(--step-1); font-weight: 700; line-height: 1.2; }
+		.install p { margin-top: 0.75rem; color: var(--ink-soft); max-width: 52ch; }
+		.install ol { margin: 0.75rem 0 0; padding-left: 1.2rem; color: var(--ink-soft); max-width: 52ch; }
+		.install li + li { margin-top: 0.4rem; }
+
+		pre {
+			margin: 1rem 0 0;
+			padding: 1rem 1.1rem;
+			background: var(--ink);
+			color: var(--page);
+			border-radius: var(--radius-m);
+			font-family: Consolas, "Cascadia Mono", ui-monospace, monospace;
+			font-size: var(--step--1);
+			line-height: 1.6;
+			overflow-x: auto;
+		}
+
+		@media (prefers-color-scheme: dark) {
+			pre { background: #000000; color: var(--ink); box-shadow: 0 0 0 1px var(--line); }
+		}
+
+		footer {
+			border-top: 1px solid var(--line);
+			padding-block: 2rem 3rem;
+			font-size: var(--step--1);
+			color: var(--ink-soft);
+		}
+
+		footer .wrap { display: flex; flex-wrap: wrap; gap: 0.5rem 2rem; justify-content: space-between; }
+
+		@media (max-width: 60rem) {
+			.hero { grid-template-columns: minmax(0, 1fr); min-height: 0; }
+			.hero .lede { max-width: 46ch; }
+			.timeline { grid-template-columns: 1fr; border-top: 0; border-left: 3px solid var(--ink); }
+			.timeline li { padding: 0 0 2rem 1.5rem; }
+			.timeline li::before { top: 0.9rem; left: -3px; width: 1.1rem; height: 3px; }
+			.timeline li:nth-child(2) { background: linear-gradient(var(--folder), var(--folder)) 0 0 / 0.55rem 100% no-repeat; }
+			.shots figure:first-child, .shots figure:last-child { grid-column: 1 / -1; grid-row: auto; margin-top: 0; }
+			.shots figure:last-child figcaption { margin-left: 0; text-align: left; }
+			.facts, .install { grid-template-columns: minmax(0, 1fr); }
+		}
+
+		@media (max-width: 36rem) {
+			.demo { grid-template-columns: minmax(0, 1fr); }
+			.pane { min-height: 0; }
+			.top nav a.optional { display: none; }
+		}
+
+		@media (prefers-reduced-motion: reduce) {
+			html { scroll-behavior: auto; }
+			.row, .row.arriving, .target li.fresh { transition: none; animation: none; }
 		}
 	</style>
 </head>
 <body>
-	<!-- Navigation Header -->
-	<nav class="site-nav" id="site-nav">
-		<a href="#" class="nav-brand">
-			<span class="nav-mark"><i class="bi bi-folder-symlink"></i></span>
-			<span class="nav-title">FileMover</span>
+	<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+		<symbol id="i-folder" viewBox="0 0 32 32">
+			<path d="M2 8a3 3 0 0 1 3-3h7l3 3h12a3 3 0 0 1 3 3v13a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3z" fill="#f2b01e"/>
+			<path d="M2 13h28v11a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3z" fill="#ffd257"/>
+		</symbol>
+		<symbol id="i-file" viewBox="0 0 32 32">
+			<path d="M7 3h12l7 7v17a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+			<path d="M19 3v7h7" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+		</symbol>
+	</svg>
+
+	<header class="wrap top">
+		<a class="brand" href="#top">
+			<svg aria-hidden="true"><use href="#i-folder"/></svg>FileMover
 		</a>
-		<span class="nav-spacer"></span>
-		<a href="https://github.com/1110101/FileMover" class="nav-github" target="_blank">
-			<i class="bi bi-github"></i> GitHub
-		</a>
-	</nav>
+		<nav aria-label="Page">
+			<a class="optional" href="#wait">How it waits</a>
+			<a class="optional" href="#app">The app</a>
+			<a href="#install">Install</a>
+			<a href="https://github.com/1110101/FileMover">GitHub</a>
+		</nav>
+	</header>
 
-	<!-- Vanta.js background -->
-	<div id="vanta-bg"></div>
+	<main id="top">
+		<div class="wrap hero">
+			<div>
+				<h1>Downloads sort themselves. Just not right away.</h1>
+				<p class="lede">FileMover watches your Downloads folder, leaves a new file alone until you are done with it, and then moves it to the folder for its type.</p>
+				<div class="actions">
+					<a class="button primary" href="https://github.com/1110101/FileMover/releases/latest">Download for Windows</a>
+					<a class="button quiet" href="#wait">See how it waits</a>
+				</div>
+				<p class="fineprint">Free, open source, one file below 1 MB. Windows 10 and 11.</p>
+			</div>
 
-	<!-- Hero Section -->
-	<section class="hero-section">
-		<div class="container">
-			<div class="row justify-content-center">
-				<div class="col-lg-10">
-					<div class="hero-content text-center">
-						<div class="ai-badge">
-							<i class="bi bi-stars me-2"></i>Work in Progress • Mostly AI Vibe Coded
-						</div>
-						<h1 class="hero-title">
-							<i class="bi bi-folder-symlink"></i>FileMover
-						</h1>
-						<p class="hero-subtitle">
-							Keep your downloads folder organized automatically! FileMover monitors your downloads,
-							waits for you to open files, then moves them to the right folders based on file type.
-						</p>
-						<div class="d-flex gap-3 justify-content-center flex-wrap">
-							<a href="#how-to-install" class="btn btn-primary-custom btn-lg">
-								<i class="bi bi-download me-2"></i>Get Started
-							</a>
-							<a href="#features" class="btn btn-outline-dark btn-lg px-4">
-								<i class="bi bi-list-check me-2"></i>View Features
-							</a>
-							<a href="https://github.com/1110101/FileMover" class="btn btn-success-custom btn-lg px-4" target="_blank">
-								<i class="bi bi-github me-2"></i>GitHub
-							</a>
-						</div>
+			<div class="folder" role="group" aria-label="Demo of FileMover sorting a Downloads folder">
+				<span class="folder-label" aria-hidden="true">Downloads</span>
+				<div class="demo">
+					<div class="pane">
+						<h2>In Downloads</h2>
+						<ul class="rows" id="rows"></ul>
 					</div>
+					<div class="pane">
+						<h2>Moved to</h2>
+						<ul class="targets" id="targets"></ul>
+					</div>
+				</div>
+				<div class="demo-foot">
+					<button type="button" id="add-file">Download another file</button>
+					<span>The demo runs 50 times faster. The real wait is 5 minutes by default.</span>
 				</div>
 			</div>
 		</div>
-		<!-- Scroll Down Indicator -->
-		<div class="scroll-indicator" id="scrollIndicator">
-			<i class="bi bi-chevron-down"></i>
-			<span>Scroll to explore</span>
-		</div>
-	</section>
 
-	<!-- What It Does - Downloads Folder Organization -->
-	<section class="main-usecase-section">
-		<div class="container">
-			<div class="row justify-content-center">
-				<div class="col-lg-11">
-					<div class="main-usecase-card">
-						<div class="text-center mb-5">
-							<h2 class="display-4 fw-bold mb-3" style="color: #1976d2;">
-								<i class="bi bi-download me-3"></i>Keep Your Downloads Folder Clean
-							</h2>
-							<p class="lead" style="color: #555;">
-								FileMover automatically sorts your downloads by file type. PDFs, images, videos and archives all end up in the right folder.
-							</p>
-						</div>
+		<section id="wait">
+			<div class="wrap">
+				<div class="section-head">
+					<h2>A sorter that moves files instantly takes them away while you still need them</h2>
+					<p>You download a PDF and want to open it from the browser, or drag it into a mail. FileMover gives every new file a wait time first. The default is 5 minutes, and you can set anything from 1 to 60.</p>
+				</div>
+				<ol class="timeline">
+					<li>
+						<time>0:00</time>
+						<h3>The file arrives</h3>
+						<p>It stays exactly where your browser put it. FileMover only notes that a rule matches.</p>
+					</li>
+					<li>
+						<time>0:00 to 5:00</time>
+						<h3>You use it</h3>
+						<p>Open it, rename it, attach it. If the file is still being written, or the browser has not finished the download, the wait starts over.</p>
+					</li>
+					<li>
+						<time>5:00</time>
+						<h3>It moves</h3>
+						<p>If a file of the same name is already there, the new one becomes <code>name (1).pdf</code>. Nothing is ever overwritten.</p>
+					</li>
+				</ol>
+			</div>
+		</section>
 
-						<div class="row align-items-stretch g-5">
-							<div class="col-lg-6 d-flex">
-								<div class="how-it-works-box">
-									<h4 class="mb-4"><i class="bi bi-gear-wide-connected me-2"></i>How It Works</h4>
-									<div class="workflow-steps">
-										<div class="workflow-step">
-											<div class="step-icon">1</div>
-											<div class="step-desc">
-												<strong>Download a file</strong>
-												<p class="mb-0 text-muted">File lands in your Downloads folder</p>
-											</div>
-										</div>
-										<div class="workflow-arrow">↓</div>
-										<div class="workflow-step">
-											<div class="step-icon">2</div>
-											<div class="step-desc">
-												<strong>File stays put with a configurable delay</strong>
-												<p class="mb-1 text-muted">The file is not moved immediately. It stays in Downloads so you can find and open it right away.</p>
-											</div>
-										</div>
-										<div class="workflow-arrow">↓</div>
-										<div class="workflow-step">
-											<div class="step-icon">3</div>
-											<div class="step-desc">
-												<strong>Timer expires after set delay</strong>
-												<p class="mb-0 text-muted">You've had time to open and use the file</p>
-											</div>
-										</div>
-										<div class="workflow-arrow">↓</div>
-										<div class="workflow-step">
-											<div class="step-icon">4</div>
-											<div class="step-desc">
-												<strong>Auto-organized ✓</strong>
-												<p class="mb-0 text-muted">Moved to the right folder based on file type</p>
-											</div>
-										</div>
-									</div>
-									<div class="folder-decoration-line">
-										<i class="bi bi-folder2-open"></i>
-										<i class="bi bi-folder-fill"></i>
-										<i class="bi bi-folder2"></i>
-										<i class="bi bi-folder"></i>
-										<i class="bi bi-folder-symlink-fill"></i>
-										<i class="bi bi-folder-check"></i>
-										<i class="bi bi-folder2-open"></i>
-									</div>
-								</div>
-							</div>
+		<section id="app">
+			<div class="wrap">
+				<div class="section-head">
+					<h2>One small window, then it lives in the tray</h2>
+					<p>Set up your rules once. After that FileMover starts with Windows if you want and stays out of the way.</p>
+				</div>
+				<div class="shots">
+					<figure>
+						<a href="screenshots/main-window.png"><img src="screenshots/main-window.png" width="1406" height="1247" loading="lazy" alt="FileMover window with two rules: PDFs go to Documents, JPG and PNG go to Pictures. Below are the wait time, the AutoMove switch and the buttons Move Now and Test Run."></a>
+						<figcaption>A rule is a source folder, a target folder and a list of file types. Double click a rule to change it.</figcaption>
+					</figure>
+					<figure>
+						<a href="screenshots/activity-log.png"><img src="screenshots/activity-log.png" width="1406" height="1247" loading="lazy" alt="FileMover activity log after a manual move: five files moved, one of them renamed to manual (1).pdf because the name was taken."></a>
+						<figcaption>The activity log shows every move, every skipped file and what a test run would do.</figcaption>
+					</figure>
+				</div>
+			</div>
+		</section>
 
-							<div class="col-lg-6 d-flex">
-								<div class="example-setup-box">
-									<h4 class="mb-4"><i class="bi bi-folder-check me-2"></i>Typical Setup</h4>
-									<div class="setup-rules">
-										<div class="setup-rule">
-											<div class="rule-header">
-												<span class="badge bg-danger">PDF</span>
-												<span class="rule-arrow">→</span>
-												<span class="rule-target">Documents</span>
-											</div>
-											<small class="text-muted">Reports, invoices, ebooks</small>
-										</div>
-										<div class="setup-rule">
-											<div class="rule-header">
-												<span class="badge bg-success">JPG • PNG • HEIC</span>
-												<span class="rule-arrow">→</span>
-												<span class="rule-target">Pictures</span>
-											</div>
-											<small class="text-muted">Screenshots, photos</small>
-										</div>
-										<div class="setup-rule">
-											<div class="rule-header">
-												<span class="badge bg-primary">MP4 • MKV</span>
-												<span class="rule-arrow">→</span>
-												<span class="rule-target">Videos</span>
-											</div>
-											<small class="text-muted">Movies, recordings</small>
-										</div>
-										<div class="setup-rule">
-											<div class="rule-header">
-												<span class="badge bg-warning text-dark">ZIP • RAR • 7Z</span>
-												<span class="rule-arrow">→</span>
-												<span class="rule-target">Archives</span>
-											</div>
-											<small class="text-muted">Compressed files</small>
-										</div>
-										<div class="setup-rule">
-											<div class="rule-header">
-												<span class="badge bg-dark">EXE • MSI</span>
-												<span class="rule-arrow">→</span>
-												<span class="rule-target">Software</span>
-											</div>
-											<small class="text-muted">Installers, programs</small>
-										</div>
-									</div>
-									<div class="result-pop-box">
-										<div class="result-pop-box-content">
-											<div class="d-flex align-items-center justify-content-center gap-2 mb-1">
-												<div class="d-flex align-items-center justify-content-center bg-white text-success rounded-circle" style="width: 32px; height: 32px; font-size: 1.1rem; box-shadow: 0 4px 10px rgba(0,0,0,0.2);">
-													<i class="bi bi-stars"></i>
-												</div>
-												<span class="result-pop-badge">🎉 Result</span>
-											</div>
-											<div style="font-size: 1.1rem; font-weight: 700; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);">
-												Your downloads folder stays clean automatically!
-											</div>
-										</div>
-									</div>
-								</div>
-							</div>
-						</div>
+		<section id="details">
+			<div class="wrap">
+				<div class="section-head">
+					<h2>What it does, in detail</h2>
+				</div>
+				<dl class="facts">
+					<div>
+						<dt>Rules per file type</dt>
+						<dd>Any number of rules, and several can share one source folder. It works for any folder, not only Downloads.</dd>
+					</div>
+					<div>
+						<dt>Test run</dt>
+						<dd>Lists what would be moved without touching a file, so you can check a new rule first.</dd>
+					</div>
+					<div>
+						<dt>Move now</dt>
+						<dd>Skips the wait and moves everything that matches a rule, for cleaning up a folder that is already full.</dd>
+					</div>
+					<div>
+						<dt>Leaves busy files alone</dt>
+						<dd>A file that another program has open is tried again later. Unfinished browser downloads are not touched.</dd>
+					</div>
+					<div>
+						<dt>Pause any time</dt>
+						<dd>Switch AutoMove off and nothing moves until you switch it on again. Your rules stay.</dd>
+					</div>
+					<div>
+						<dt>Drives that show up late</dt>
+						<dd>A source folder on a network drive or USB disk is watched as soon as it is connected.</dd>
+					</div>
+					<div>
+						<dt>Nothing leaves your PC</dt>
+						<dd>No account, no telemetry, no network access. Settings are stored in the Windows registry of your user.</dd>
+					</div>
+					<div>
+						<dt>Small and native</dt>
+						<dd>Written in Rust on the plain Windows API. One executable below 1 MB with no runtime to install.</dd>
+					</div>
+				</dl>
+			</div>
+		</section>
+
+		<section id="install">
+			<div class="wrap">
+				<div class="section-head">
+					<h2>Install</h2>
+				</div>
+				<div class="install">
+					<div>
+						<h3>Download</h3>
+						<ol>
+							<li>Open the <a href="https://github.com/1110101/FileMover/releases/latest">latest release</a> on GitHub.</li>
+							<li>Take the <code>Setup.exe</code> for an installation with Start menu entry and uninstaller, or <code>FileMover.exe</code> to run it without installing.</li>
+							<li>Start it. The window opens for your first rule, later it starts in the tray.</li>
+						</ol>
+						<p>The builds are not code signed, so Windows SmartScreen warns on the first start. Choose "More info" and then "Run anyway". The installer can be run over a 1.x version and keeps your rules.</p>
+					</div>
+					<div>
+						<h3>Build it yourself</h3>
+						<p>You need the Rust toolchain with the MSVC target.</p>
+<pre>git clone https://github.com/1110101/FileMover.git
+cd FileMover
+cargo build --release --locked
+target\release\FileMover.exe</pre>
 					</div>
 				</div>
 			</div>
-		</div>
-	</section>
+		</section>
+	</main>
 
-	<!-- Screenshots Section -->
-	<section class="screenshots-section">
-		<div class="container">
-			<div class="row text-center mb-4">
-				<div class="col-lg-10 mx-auto">
-					<h2 class="display-5 fw-bold mb-3" style="color: #1976d2;">See It In Action</h2>
-					<p class="lead" style="color: #555;">Get a glimpse of FileMover's interface and how it works</p>
-				</div>
-			</div>
-
-			<div class="row g-4">
-				<div class="col-lg-6">
-					<div class="screenshot-container">
-						<a href="screenshots/main-window.png" target="_blank"><img src="screenshots/main-window.png" alt="FileMover main window with two rules and the settings" class="screenshot-img" width="1406" height="1247" loading="lazy"></a>
-						<div class="screenshot-caption">Rules and Settings</div>
-						<div class="screenshot-description">Add rules, set the wait time and toggle automatic moving</div>
-					</div>
-				</div>
-				<div class="col-lg-6">
-					<div class="screenshot-container">
-						<a href="screenshots/activity-log.png" target="_blank"><img src="screenshots/activity-log.png" alt="FileMover activity log after a test run and a manual move" class="screenshot-img" width="1406" height="1247" loading="lazy"></a>
-						<div class="screenshot-caption">Activity Log</div>
-						<div class="screenshot-description">Every test run, move and skipped file at a glance</div>
-					</div>
-				</div>
-			</div>
-		</div>
-	</section>
-
-	<!-- Key Features Section -->
-	<section class="feature-section" id="features">
-		<div class="container">
-			<div class="row text-center mb-5">
-				<div class="col-lg-10 mx-auto">
-					<h2 class="display-4 fw-bold mb-3 section-title-dark">What Makes FileMover Great</h2>
-					<p class="lead section-subtitle-dark">
-						Simple, powerful, and runs completely in the background
-					</p>
-				</div>
-			</div>
-
-			<div class="row g-4">
-				<div class="col-md-6 col-lg-4">
-					<div class="feature-card">
-						<div class="feature-icon">
-							<i class="bi bi-eye-slash"></i>
-						</div>
-						<h3 class="feature-title">Invisible Operation</h3>
-						<p class="feature-text">
-							Runs silently in your system tray. Set it up once, forget about it.
-							Your downloads stay organized 24/7 without any interaction.
-						</p>
-					</div>
-				</div>
-
-				<div class="col-md-6 col-lg-4">
-					<div class="feature-card">
-						<div class="feature-icon">
-							<i class="bi bi-toggles"></i>
-						</div>
-						<h3 class="feature-title">Full Control</h3>
-						<p class="feature-text">
-							Toggle automatic moving, preview with a test run, move everything at once with "Move Now"
-							and set the delay. Windows autostart is optional.
-						</p>
-					</div>
-				</div>
-
-				<div class="col-md-6 col-lg-4">
-					<div class="feature-card">
-						<div class="feature-icon">
-							<i class="bi bi-lightning-charge"></i>
-						</div>
-						<h3 class="feature-title">Real-Time Detection</h3>
-						<p class="feature-text">
-							FileMover monitors your folders continuously. The moment a file appears,
-							FileMover knows about it and queues it instantly.
-						</p>
-					</div>
-				</div>
-
-				<div class="col-md-6 col-lg-4">
-					<div class="feature-card">
-						<div class="feature-icon">
-							<i class="bi bi-ui-checks"></i>
-						</div>
-						<h3 class="feature-title">Simple GUI</h3>
-						<p class="feature-text">
-							One native window for everything. Add source and target folders, pick file types,
-							see which files are waiting and follow each move in the color coded activity log.
-						</p>
-					</div>
-				</div>
-
-				<div class="col-md-6 col-lg-4">
-					<div class="feature-card">
-						<div class="feature-icon">
-							<i class="bi bi-shield-check"></i>
-						</div>
-						<h3 class="feature-title">Safe and Private</h3>
-						<p class="feature-text">
-							Files in use and unfinished downloads are left alone, and name collisions never overwrite anything. Runs completely offline with zero telemetry.
-						</p>
-					</div>
-				</div>
-
-				<div class="col-md-6 col-lg-4">
-					<div class="feature-card">
-						<div class="feature-icon">
-							<i class="bi bi-feather"></i>
-						</div>
-						<h3 class="feature-title">Small and Native</h3>
-						<p class="feature-text">
-							A single executable below 1 MB, written in Rust on the native Windows API.
-							No runtime, no dependencies, and it starts instantly.
-						</p>
-					</div>
-				</div>
-			</div>
-		</div>
-	</section>
-
-	<!-- How to Install Section -->
-	<section class="how-to-section" id="how-to-install">
-		<div class="container">
-			<div class="row text-center mb-5">
-				<div class="col-lg-10 mx-auto">
-					<h2 class="display-4 fw-bold mb-3 section-title-dark">How to Install and Use</h2>
-					<p class="lead section-subtitle-dark">
-						Get up and running in under a minute
-					</p>
-				</div>
-			</div>
-
-			<div class="row g-5">
-				<div class="col-lg-6">
-					<div class="step-number">1</div>
-					<h3 class="step-title">Download Installer</h3>
-					<div class="step-content">
-						<p><strong>Easiest way, no runtime required.</strong></p>
-						<ul>
-							<li>Go to <a href="https://github.com/1110101/FileMover/releases" target="_blank">Releases</a> on GitHub</li>
-							<li>Download <code>FileMover-*-Setup.exe</code> installer or <code>FileMover.exe</code> portable version</li>
-							<li>Run the installer and you are done. It installs over an existing 1.x version and keeps your rules.</li>
-							<li><em>Note: Windows SmartScreen may show an unverified app warning. Click "More info" → "Run anyway"</em></li>
-						</ul>
-						<p class="mt-3"><strong>Alternative: Building from Source</strong></p>
-						<div class="code-box">
-							git clone https://github.com/1110101/FileMover.git<br>
-							cd FileMover<br>
-							cargo build --release --locked<br>
-							target\release\FileMover.exe
-						</div>
-					</div>
-				</div>
-
-				<div class="col-lg-6">
-					<div class="step-number">2</div>
-					<h3 class="step-title">Find in System Tray</h3>
-					<div class="step-content">
-						<p>After installation, FileMover appears in your system tray:</p>
-						<ul>
-							<li>Look for the <strong>folder icon</strong> in the Windows taskbar system tray</li>
-							<li><strong>Double-click</strong> the icon to open the configuration window</li>
-							<li>Or <strong>right-click</strong> for quick menu: Open or Quit</li>
-						</ul>
-						<p class="mt-3"><em>If this is your first time, the configuration window opens automatically!</em></p>
-					</div>
-				</div>
-
-				<div class="col-lg-6">
-					<div class="step-number">3</div>
-					<h3 class="step-title">Create Your First Rule</h3>
-					<div class="step-content">
-						<p>Set up downloads folder organization:</p>
-						<ul>
-							<li><strong>Source Folder:</strong> Your Downloads folder such as <code>C:\Users\YourName\Downloads</code></li>
-							<li><strong>Target Folder:</strong> Where to move files such as <code>D:\Documents</code></li>
-							<li><strong>Extensions:</strong> File types to move like <code>.pdf, .jpg, .png</code></li>
-							<li>Click <strong>"Add Rule"</strong> to save</li>
-						</ul>
-						<p class="mt-3"><strong>Tip:</strong> Create one rule per file type such as PDFs, images, videos or archives. Double click a rule to edit it.</p>
-					</div>
-				</div>
-
-				<div class="col-lg-6">
-					<div class="step-number">4</div>
-					<h3 class="step-title">Configure Settings and Start</h3>
-					<div class="step-content">
-						<p>Fine-tune your experience:</p>
-						<ul>
-							<li><strong>Wait Time:</strong> Set delay from 1 to 60 minutes before moving files</li>
-							<li><strong>Auto-Move Toggle:</strong> Enable or disable automatic moving 🟢 🔴</li>
-							<li><strong>Autostart:</strong> Enable to start with Windows</li>
-							<li><strong>Test Run:</strong> Preview in the activity log what would be moved</li>
-						</ul>
-						<p class="mt-3">Close the window and FileMover keeps running in the background.</p>
-					</div>
-				</div>
-			</div>
-		</div>
-	</section>
-
-	<!-- Other Uses Section -->
-	<section class="feature-section">
-		<div class="container">
-			<div class="row text-center mb-5">
-				<div class="col-lg-8 mx-auto">
-					<h2 class="display-5 fw-bold mb-3 section-title-dark">Can Also Be Used For...</h2>
-					<p class="lead section-subtitle-dark">
-						While built for downloads, FileMover works with any folder
-					</p>
-				</div>
-			</div>
-
-			<div class="row g-3 justify-content-center">
-				<div class="col-md-6 col-lg-3">
-					<div class="feature-card text-center">
-						<div class="feature-icon mx-auto">
-							<i class="bi bi-camera"></i>
-						</div>
-						<h5 class="mt-3 mb-2">Photo Imports</h5>
-						<p class="text-muted small mb-0">Camera/phone folders</p>
-					</div>
-				</div>
-				<div class="col-md-6 col-lg-3">
-					<div class="feature-card text-center">
-						<div class="feature-icon mx-auto">
-							<i class="bi bi-envelope"></i>
-						</div>
-						<h5 class="mt-3 mb-2">Email Attachments</h5>
-						<p class="text-muted small mb-0">Organize documents</p>
-					</div>
-				</div>
-				<div class="col-md-6 col-lg-3">
-					<div class="feature-card text-center">
-						<div class="feature-icon mx-auto">
-							<i class="bi bi-hdd-network"></i>
-						</div>
-						<h5 class="mt-3 mb-2">Network Shares</h5>
-						<p class="text-muted small mb-0">Sort incoming files</p>
-					</div>
-				</div>
-				<div class="col-md-6 col-lg-3">
-					<div class="feature-card text-center">
-						<div class="feature-icon mx-auto">
-							<i class="bi bi-display"></i>
-						</div>
-						<h5 class="mt-3 mb-2">Desktop Cleanup</h5>
-						<p class="text-muted small mb-0">Keep desktop tidy</p>
-					</div>
-				</div>
-			</div>
-		</div>
-	</section>
-
-	<!-- CTA Section -->
-	<section class="cta-section">
-		<div class="container">
-			<div class="row">
-				<div class="col-lg-10 mx-auto">
-					<div class="cta-box">
-						<h2 class="cta-title">Never Manually Sort Downloads Again!</h2>
-						<p class="cta-text">
-							Download FileMover and keep your downloads folder clean automatically
-						</p>
-						<div class="d-flex gap-3 justify-content-center flex-wrap">
-							<a href="#how-to-install" class="btn btn-outline-custom btn-lg">
-								<i class="bi bi-book me-2"></i>Installation Guide
-							</a>
-							<a href="https://github.com/1110101/FileMover/releases" class="btn btn-light btn-lg px-4" target="_blank">
-								<i class="bi bi-download me-2"></i>Download Installer
-							</a>
-							<a href="https://github.com/1110101/FileMover" class="btn btn-outline-custom btn-lg px-4" target="_blank">
-								<i class="bi bi-github me-2"></i>View Source
-							</a>
-						</div>
-					</div>
-				</div>
-			</div>
-		</div>
-	</section>
-
-	<!-- Footer -->
-	<footer class="footer">
-		<div class="container">
-			<p class="mb-2">
-				<i class="bi bi-stars"></i> <strong>Work in Progress</strong> • Mostly AI Vibe Coded
-			</p>
-			<p class="mb-2">
-				<i class="bi bi-code-slash"></i> FileMover by <strong>1110101</strong> |
-				Built with Rust and the native Windows API | <a href="https://github.com/1110101/FileMover">View on GitHub</a>
-			</p>
-			<p class="mb-0">
-				<i class="bi bi-file-text"></i> Licensed under the <a href="https://github.com/1110101/FileMover/blob/master/LICENSE">MIT License</a>, free and open source
-			</p>
+	<footer>
+		<div class="wrap">
+			<span>FileMover by <a href="https://github.com/1110101">1110101</a>, under the <a href="https://github.com/1110101/FileMover/blob/master/LICENSE">MIT License</a>.</span>
+			<span>A personal project, mostly written with AI assistance. <a href="https://github.com/1110101/FileMover/issues">Report a problem</a></span>
 		</div>
 	</footer>
 
-	<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r134/three.min.js"></script>
-	<script src="https://cdn.jsdelivr.net/npm/vanta@latest/dist/vanta.waves.min.js"></script>
-	<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js" integrity="sha384-FKyoEForCGlyvwx9Hj09JcYn3nv7wiPVlz7YYwJrWVcXK/BmnVDxM+D2scQbITxI" crossorigin="anonymous"></script>
-
 	<script>
-		const nav = document.getElementById('site-nav');
-		window.addEventListener('scroll', () => {
-			nav.classList.toggle('scrolled', window.scrollY > 60);
-		}, { passive: true });
+		(() => {
+			const SPEED = 50;
+			const WAIT = 300;
+			const RULES = [
+				{ folder: "Documents", types: ["pdf", "docx"] },
+				{ folder: "Pictures", types: ["jpg", "png"] },
+				{ folder: "Software", types: ["exe", "msi"] },
+				{ folder: "Archives", types: ["zip"] },
+			];
+			const MORE = ["setup.exe", "invoice-march.pdf", "screenshot.png", "backup.zip", "offer.docx", "holiday-042.jpg"];
 
-		const scrollIndicator = document.getElementById('scrollIndicator');
-		let hasScrolled = false;
+			const rowsEl = document.getElementById("rows");
+			const targetsEl = document.getElementById("targets");
+			const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+			const moved = new Map(RULES.map((rule) => [rule.folder, []]));
+			const files = [];
+			let nextExtra = 0;
+			let last = performance.now();
 
-		window.addEventListener('scroll', function() {
-			if (window.scrollY > 50 && !hasScrolled) {
-				scrollIndicator.classList.add('hidden');
-				hasScrolled = true;
+			const icon = (id) => `<svg aria-hidden="true"><use href="#${id}"/></svg>`;
+			const ruleFor = (name) => RULES.find((rule) => rule.types.includes(name.split(".").pop()));
+			const clock = (seconds) => {
+				const s = Math.max(0, Math.ceil(seconds));
+				return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+			};
+
+			function freeName(folder, name) {
+				const taken = moved.get(folder);
+				if (!taken.includes(name)) return name;
+				const dot = name.lastIndexOf(".");
+				for (let n = 1; ; n++) {
+					const candidate = `${name.slice(0, dot)} (${n})${name.slice(dot)}`;
+					if (!taken.includes(candidate)) return candidate;
+				}
 			}
-		});
 
-		scrollIndicator.addEventListener('click', function() {
-			window.scrollTo({
-				top: window.innerHeight,
-				behavior: 'smooth'
+			function renderTargets(freshFolder) {
+				targetsEl.innerHTML = RULES.map((rule) => {
+					const names = moved.get(rule.folder);
+					const shown = names.slice(-2).map((name, i, list) =>
+						`<li class="${rule.folder === freshFolder && i === list.length - 1 ? "fresh" : ""}">${name}</li>`).join("");
+					return `<li class="target"><header>${icon("i-folder")}${rule.folder}<span class="count">${names.length}</span></header><ul>${shown}</ul></li>`;
+				}).join("");
+			}
+
+			function addFile(name, downloading, left = WAIT) {
+				if (files.some((file) => file.name === name)) return;
+				const el = document.createElement("li");
+				el.className = "row arriving";
+				el.innerHTML = `${icon("i-file")}<span class="name"></span><span class="state"></span><span class="bar"><i></i></span>`;
+				rowsEl.prepend(el);
+				const file = { name, rule: ruleFor(name), el, left, downloading: downloading ? 90 : 0 };
+				files.push(file);
+				paint(file);
+			}
+
+			function paint(file) {
+				const [, nameEl, stateEl, barEl] = file.el.children;
+				nameEl.textContent = file.downloading > 0 ? `${file.name}.crdownload` : file.name;
+				if (!file.rule) {
+					stateEl.textContent = "no rule, stays";
+					stateEl.className = "state";
+					barEl.className = "bar idle";
+				} else if (file.downloading > 0) {
+					stateEl.textContent = "still downloading";
+					stateEl.className = "state busy";
+					barEl.className = "bar busy";
+				} else {
+					stateEl.textContent = `moves in ${clock(file.left)}`;
+					stateEl.className = "state waiting";
+					barEl.className = "bar";
+					barEl.firstElementChild.style.width = `${100 - (file.left / WAIT) * 100}%`;
+				}
+			}
+
+			function move(file) {
+				files.splice(files.indexOf(file), 1);
+				moved.get(file.rule.folder).push(freeName(file.rule.folder, file.name));
+				renderTargets(file.rule.folder);
+				file.el.classList.add("leaving");
+				setTimeout(() => file.el.remove(), reduced ? 0 : 450);
+			}
+
+			function tick(now) {
+				const elapsed = Math.min(0.25, (now - last) / 1000) * SPEED;
+				last = now;
+				for (const file of [...files]) {
+					if (!file.rule) continue;
+					if (file.downloading > 0) file.downloading -= elapsed;
+					else file.left -= elapsed;
+					if (file.left <= 0) move(file);
+					else paint(file);
+				}
+				requestAnimationFrame(tick);
+			}
+
+			document.getElementById("add-file").addEventListener("click", () => {
+				const name = MORE[nextExtra++ % MORE.length];
+				addFile(name, name.endsWith(".exe") || name.endsWith(".zip"));
 			});
-		});
-	</script>
 
-	<script>
-		VANTA.WAVES({
-			el: '#vanta-bg',
-			mouseControls: false,
-			touchControls: false,
-			gyroControls: false,
-			minHeight: 200.00,
-			minWidth: 200.00,
-			scale: 1.00,
-			scaleMobile: 1.00,
-			color: 0x1565c0,
-			shininess: 30.00,
-			waveHeight: 15.00,
-			waveSpeed: 0.75,
-			zoom: 0.75
-		});
+			renderTargets();
+			addFile("notes.txt", false);
+			addFile("holiday-042.jpg", false, WAIT);
+			addFile("invoice-march.pdf", false, WAIT - 110);
+			requestAnimationFrame((now) => {
+				last = now;
+				tick(now);
+			});
+		})();
 	</script>
 </body>
 </html>
-
