@@ -9,16 +9,41 @@ use std::thread;
 
 use filemover::{is_same_folder, FileMoverApp, LogFn, RegistryStore};
 use native_windows_gui as nwg;
-use winapi::shared::windef::HWND;
+use winapi::shared::minwindef::{LPARAM, LRESULT};
+use winapi::shared::windef::{HWND, RECT};
+use winapi::um::commctrl::{
+    CDDS_PREPAINT, CDIS_FOCUS, CDIS_HOT, CDIS_SELECTED, CDRF_SKIPDEFAULT, NMCUSTOMDRAW,
+    NM_CUSTOMDRAW,
+};
+use winapi::um::wingdi::{
+    CreateSolidBrush, DeleteObject, SelectObject, SetBkMode, SetTextColor, RGB, TRANSPARENT,
+};
 use winapi::um::winuser::{
-    RegisterWindowMessageW, SendMessageW, SetForegroundWindow, SetWindowPos, EM_REPLACESEL,
-    EM_SETSEL, HWND_BOTTOM, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    DrawFocusRect, DrawTextW, FillRect, FrameRect, InflateRect, RegisterWindowMessageW,
+    SendMessageW, SetForegroundWindow, SetWindowPos, DT_CENTER, DT_SINGLELINE, DT_VCENTER,
+    EM_REPLACESEL, EM_SETSEL, HWND_BOTTOM, NMHDR, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_NOZORDER, WM_GETFONT, WM_NOTIFY,
 };
 
 const WINDOW_SIZE: (i32, i32) = (800, 620);
 const LOG_TRIM_THRESHOLD: u32 = 200_000;
 // Ids up to 0xFFFF are reserved by native-windows-gui
 const RAW_HANDLER_ID: usize = 0x10001;
+
+type Rgb = (u8, u8, u8);
+const WHITE: Rgb = (255, 255, 255);
+const BLACK: Rgb = (0, 0, 0);
+const TOGGLE_ON: Rgb = (0x2e, 0x7d, 0x32);
+const TOGGLE_PAUSED: Rgb = (0xc6, 0x28, 0x28);
+const TOGGLE_OFF: Rgb = (0xe0, 0xe0, 0xe0);
+
+/// Mixes a color with white for positive amounts and with black for negative ones.
+fn shade((r, g, b): Rgb, amount: i32) -> Rgb {
+    let target = if amount >= 0 { 255 } else { 0 };
+    let weight = amount.abs();
+    let mix = |channel: u8| ((i32::from(channel) * (100 - weight) + target * weight) / 100) as u8;
+    (mix(r), mix(g), mix(b))
+}
 
 enum UiMessage {
     Log(String),
@@ -100,6 +125,8 @@ struct Gui {
     sender: UiSender,
     editing_index: Cell<Option<usize>>,
     minimized: Cell<bool>,
+    auto_move_on: Cell<bool>,
+    autostart_on: Cell<bool>,
 }
 
 pub fn run() -> Result<(), String> {
@@ -125,6 +152,8 @@ pub fn run() -> Result<(), String> {
         sender,
         editing_index: Cell::new(None),
         minimized: Cell::new(false),
+        auto_move_on: Cell::new(true),
+        autostart_on: Cell::new(false),
     });
 
     gui.apply_tab_order();
@@ -147,11 +176,12 @@ pub fn run() -> Result<(), String> {
     let raw_handler = nwg::bind_raw_event_handler(
         &gui.c.window.handle,
         RAW_HANDLER_ID,
-        move |_hwnd, message, _wparam, _lparam| {
+        move |_hwnd, message, _wparam, lparam| {
+            let gui = weak.upgrade()?;
             if message == taskbar_created {
-                if let Some(gui) = weak.upgrade() {
-                    gui.restore_tray_icon();
-                }
+                gui.restore_tray_icon();
+            } else if message == WM_NOTIFY {
+                return gui.draw_toggle_button(lparam);
             }
             None
         },
@@ -356,6 +386,13 @@ fn place(handle: &nwg::ControlHandle, x: i32, y: i32, width: i32, height: i32) {
             SWP_NOZORDER | SWP_NOACTIVATE,
         );
     }
+}
+
+unsafe fn window_text(hwnd: HWND) -> String {
+    let mut buffer = [0u16; 64];
+    let length =
+        winapi::um::winuser::GetWindowTextW(hwnd, buffer.as_mut_ptr(), buffer.len() as i32);
+    String::from_utf16_lossy(&buffer[..length.max(0) as usize])
 }
 
 fn wide(text: &str) -> Vec<u16> {
@@ -829,23 +866,83 @@ impl Gui {
         self.update_autostart_button();
     }
 
-    fn update_auto_move_button(&self) {
-        let state = if self.app.is_auto_move_enabled() {
-            "ON"
+    /// Paints the two toggle buttons in their state color. Every other control keeps the system look.
+    fn draw_toggle_button(&self, lparam: LPARAM) -> Option<LRESULT> {
+        let c = &self.c;
+        let header = unsafe { &*(lparam as *const NMHDR) };
+        if header.code != NM_CUSTOMDRAW {
+            return None;
+        }
+        let (background, text_color) = if header.hwndFrom == hwnd_of(&c.auto_move_button.handle) {
+            match self.auto_move_on.get() {
+                true => (TOGGLE_ON, WHITE),
+                false => (TOGGLE_PAUSED, WHITE),
+            }
+        } else if header.hwndFrom == hwnd_of(&c.autostart_button.handle) {
+            match self.autostart_on.get() {
+                true => (TOGGLE_ON, WHITE),
+                false => (TOGGLE_OFF, BLACK),
+            }
         } else {
-            "OFF"
+            return None;
         };
+
+        let draw = unsafe { &*(lparam as *const NMCUSTOMDRAW) };
+        if draw.dwDrawStage != CDDS_PREPAINT {
+            return None;
+        }
+
+        let fill = if draw.uItemState & CDIS_SELECTED != 0 {
+            shade(background, -18)
+        } else if draw.uItemState & CDIS_HOT != 0 {
+            shade(background, 12)
+        } else {
+            background
+        };
+        let colorref = |(r, g, b): Rgb| RGB(r, g, b);
+        let label = wide(&unsafe { window_text(header.hwndFrom) });
+
+        unsafe {
+            let mut rect: RECT = draw.rc;
+            let border = CreateSolidBrush(colorref(shade(background, -30)));
+            let brush = CreateSolidBrush(colorref(fill));
+            FillRect(draw.hdc, &rect, brush);
+            FrameRect(draw.hdc, &rect, border);
+            DeleteObject(brush as _);
+            DeleteObject(border as _);
+
+            let font = SendMessageW(header.hwndFrom, WM_GETFONT, 0, 0);
+            let previous_font = SelectObject(draw.hdc, font as _);
+            SetBkMode(draw.hdc, TRANSPARENT as i32);
+            SetTextColor(draw.hdc, colorref(text_color));
+            DrawTextW(
+                draw.hdc,
+                label.as_ptr(),
+                -1,
+                &mut rect,
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+            );
+            SelectObject(draw.hdc, previous_font);
+
+            if draw.uItemState & CDIS_FOCUS != 0 {
+                InflateRect(&mut rect, -3, -3);
+                DrawFocusRect(draw.hdc, &rect);
+            }
+        }
+        Some(CDRF_SKIPDEFAULT as LRESULT)
+    }
+
+    fn update_auto_move_button(&self) {
+        self.auto_move_on.set(self.app.is_auto_move_enabled());
+        let state = if self.auto_move_on.get() { "ON" } else { "OFF" };
         self.c
             .auto_move_button
             .set_text(&format!("AutoMove: {state}"));
     }
 
     fn update_autostart_button(&self) {
-        let state = if self.app.is_autostart_enabled() {
-            "ON"
-        } else {
-            "OFF"
-        };
+        self.autostart_on.set(self.app.is_autostart_enabled());
+        let state = if self.autostart_on.get() { "ON" } else { "OFF" };
         self.c
             .autostart_button
             .set_text(&format!("Autostart: {state}"));

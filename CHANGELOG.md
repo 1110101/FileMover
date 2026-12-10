@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - **Rust Rewrite:** FileMover is now a native Rust application. The executable shrinks to less than 1 MB, starts instantly and needs no bundled Python runtime.
 - **Native Interface:** The window and the tray icon use the Windows API directly. The layout, labels and workflows of the previous interface are kept.
-- **Toggle Buttons:** `AutoMove` and `Autostart` show their state as `ON` or `OFF` in the button text. The colored button backgrounds of the Tkinter interface are gone.
+- **Toggle Buttons:** `AutoMove` and `Autostart` keep their state colors: green when active, red while AutoMove is paused and gray while Autostart is off.
 - **Build Tooling:** `cargo`, rustfmt and Clippy replace PyInstaller and Ruff in the npm scripts, Git hooks and GitHub workflows.
 - **Installer:** The setup reads its version from the built executable and uses the application icon.
 
