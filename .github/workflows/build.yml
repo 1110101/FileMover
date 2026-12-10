@@ -20,38 +20,34 @@ jobs:
     - name: Checkout code
       uses: actions/checkout@v4
       
-    - name: Set up Python
-      uses: actions/setup-python@v5
-      with:
-        python-version: '3.12'
-        cache: 'pip'
-        
-    - name: Install dependencies
+    - name: Set up Rust
       run: |
-        python -m pip install --upgrade pip
-        pip install -r requirements.txt
-        pip install pyinstaller
-        
+        rustup toolchain install stable --profile minimal
+        rustup default stable
+
+    - name: Cache cargo build
+      uses: Swatinem/rust-cache@v2
+
     - name: Run Integration Tests
       run: |
-        python tests/test_integration.py
-        
-    - name: Build with PyInstaller
+        cargo test --locked
+
+    - name: Build release executable
       run: |
-        pyinstaller move.spec --noconfirm --log-level ERROR
-        
+        cargo build --release --locked
+
     - name: Verify executable
       run: |
-        if (Test-Path "dist\FileMover.exe") {
+        if (Test-Path "target/release/FileMover.exe") {
           Write-Host "✓ FileMover.exe created successfully"
-          $fileSize = (Get-Item "dist\FileMover.exe").Length / 1MB
+          $fileSize = (Get-Item "target/release/FileMover.exe").Length / 1MB
           Write-Host "File size: $([math]::Round($fileSize, 2)) MB"
         } else {
           Write-Error "✗ FileMover.exe not found!"
           exit 1
         }
       shell: pwsh
-        
+
     - name: Get version
       id: version
       shell: bash
@@ -97,7 +93,7 @@ jobs:
       uses: actions/upload-artifact@v4
       with:
         name: FileMover-${{ steps.version.outputs.version }}-Standalone
-        path: dist/FileMover.exe
+        path: target/release/FileMover.exe
         retention-days: 90
         
     - name: Upload installer
@@ -113,7 +109,7 @@ jobs:
       uses: softprops/action-gh-release@v2
       with:
         files: |
-          dist/FileMover.exe
+          target/release/FileMover.exe
           installer_output/*.exe
         body: |
           ## FileMover ${{ steps.version.outputs.version }}
@@ -151,7 +147,7 @@ jobs:
           ### 💻 Requirements
           
           - Windows 10 or higher
-          - No Python or other dependencies required
+          - No runtime or other dependencies required
         draft: false
         prerelease: false
       env:

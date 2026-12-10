@@ -8,7 +8,7 @@
 	<title>FileMover - Keep Your Downloads Folder Organized Automatically</title>
 	<meta name="title" content="FileMover - Keep Your Downloads Folder Organized Automatically">
 	<meta name="description" content="Automatically organize your downloads folder! FileMover monitors downloads, waits for you to open files, then moves them to the right folders based on file type. Free Windows app with system tray integration.">
-	<meta name="keywords" content="Downloads Organizer, Downloads Folder, File Organizer, Windows App, System Tray, Downloads Manager, File Management, Python, Automation, File Sorter, Auto Organize Downloads">
+	<meta name="keywords" content="Downloads Organizer, Downloads Folder, File Organizer, Windows App, System Tray, Downloads Manager, File Management, Rust, Automation, File Sorter, Auto Organize Downloads">
 	<meta name="author" content="1110101">
 	<meta name="robots" content="index, follow">
 
@@ -62,7 +62,7 @@
 		},
 		"applicationCategory": "UtilitiesApplication",
 		"operatingSystem": "Windows 10+",
-		"softwareVersion": "1.1.0",
+		"softwareVersion": "2.0.0",
 		"offers": {
 			"@type": "Offer",
 			"price": "0",
@@ -1257,7 +1257,7 @@
 						</div>
 						<h3 class="feature-title">Real-Time Detection</h3>
 						<p class="feature-text">
-							Watchdog monitors your folders continuously. The moment a file appears,
+							FileMover monitors your folders continuously. The moment a file appears,
 							FileMover knows about it and queues it instantly.
 						</p>
 					</div>
@@ -1295,7 +1295,7 @@
 						</div>
 						<h3 class="feature-title">Easy Installation</h3>
 						<p class="feature-text">
-							Download the installer and run it. No Python, no dependencies, no configuration.
+							Download the installer and run it. No runtime, no dependencies, no configuration.
 							Just install and it works out of the box.
 						</p>
 					</div>
@@ -1321,7 +1321,7 @@
 					<div class="step-number">1</div>
 					<h3 class="step-title">Download Installer</h3>
 					<div class="step-content">
-						<p><strong>Easiest way - No Python required!</strong></p>
+						<p><strong>Easiest way - No runtime required!</strong></p>
 						<ul>
 							<li>Go to <a href="https://github.com/1110101/FileMover/releases" target="_blank">Releases</a> on GitHub</li>
 							<li>Download <code>FileMover-*-Setup.exe</code> installer or <code>FileMover.exe</code> portable version</li>
@@ -1332,8 +1332,8 @@
 						<div class="code-box">
 							git clone https://github.com/1110101/FileMover.git<br>
 							cd FileMover<br>
-							pip install -r requirements.txt<br>
-							python move.py
+							cargo build --release<br>
+							target\release\FileMover.exe
 						</div>
 					</div>
 				</div>
@@ -1473,7 +1473,7 @@
 			</p>
 			<p class="mb-2">
 				<i class="bi bi-code-slash"></i> FileMover by <strong>1110101</strong> |
-				Built with Python, tkinter & pystray | <a href="https://github.com/1110101/FileMover">View on GitHub</a>
+				Built with Rust and the native Windows API | <a href="https://github.com/1110101/FileMover">View on GitHub</a>
 			</p>
 			<p class="mb-0">
 				<i class="bi bi-file-text"></i> Licensed under the <a href="https://github.com/1110101/FileMover/blob/master/LICENSE">MIT License</a> - Free and open source

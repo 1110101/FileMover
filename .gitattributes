@@ -2,8 +2,10 @@
 * text=auto
 
 # Source files
-*.py text eol=lf diff=python
-*.spec text eol=lf
+*.rs text eol=lf diff=rust
+*.toml text eol=lf
+*.lock text eol=lf
+*.manifest text eol=lf
 *.md text eol=lf
 *.txt text eol=lf
 *.json text eol=lf

@@ -5,6 +5,30 @@ All notable changes to FileMover will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0] - 2026-12-10
+
+### Changed
+- **Rust Rewrite:** FileMover is now a native Rust application. The executable shrinks to less than 1 MB, starts instantly and needs no bundled Python runtime.
+- **Native Interface:** The window and the tray icon use the Windows API directly. The layout, labels and workflows of the previous interface are kept.
+- **Toggle Buttons:** `AutoMove` and `Autostart` show their state as `ON` or `OFF` in the button text. The colored button backgrounds of the Tkinter interface are gone.
+- **Build Tooling:** `cargo`, rustfmt and Clippy replace PyInstaller and Ruff in the npm scripts, Git hooks and GitHub workflows.
+- **Installer:** The setup reads its version from the built executable and uses the application icon.
+
+### Added
+- **Application Icon:** The executable, the window and the installer carry the folder icon that was previously only drawn in the tray.
+- **Isolated Profiles:** The environment variable `FILEMOVER_PROFILE` redirects settings and the autostart entry to a separate registry branch for testing.
+- **End-to-End Tests:** `scripts/e2e-test.ps1` drives the real window and tray icon, `scripts/installer-test.ps1` verifies installation, upgrade and removal with a test installer.
+- **Rule Validation:** A rule without any valid file extension is rejected.
+- **Edit Indicator:** The form heading shows which rule is being edited.
+
+### Fixed
+- **Silent Uninstall:** The uninstaller no longer blocks on the configuration question when it runs silently and keeps the settings in that case.
+- **Crash Log Location:** The crash log falls back to `%LOCALAPPDATA%\FileMover` when the installation folder is not writable.
+- **Keyboard Navigation:** The Tab key moves through the controls in their visual order.
+
+### Compatibility
+- Rules, wait time and the AutoMove state are read from the same registry values as before, so an upgrade keeps the existing configuration.
+
 ## [1.1.3] - 2026-10-27
 
 ### Fixed

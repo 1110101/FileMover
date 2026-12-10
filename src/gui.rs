@@ -1,0 +1,926 @@
+//! Native Win32 window and system tray icon for FileMover.
+
+use std::cell::{Cell, RefCell};
+use std::path::Path;
+use std::rc::Rc;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, OnceLock};
+use std::thread;
+
+use filemover::{is_same_folder, FileMoverApp, LogFn, RegistryStore};
+use native_windows_gui as nwg;
+use winapi::shared::windef::HWND;
+use winapi::um::winuser::{
+    RegisterWindowMessageW, SendMessageW, SetForegroundWindow, SetWindowPos, EM_REPLACESEL,
+    EM_SETSEL, HWND_BOTTOM, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+};
+
+const WINDOW_SIZE: (i32, i32) = (800, 620);
+const LOG_TRIM_THRESHOLD: u32 = 200_000;
+// Ids up to 0xFFFF are reserved by native-windows-gui
+const RAW_HANDLER_ID: usize = 0x10001;
+
+enum UiMessage {
+    Log(String),
+    MoveFinished { dry_run: bool },
+}
+
+/// Hands messages from worker threads to the UI thread and wakes its event loop.
+#[derive(Clone)]
+struct UiSender {
+    sender: Sender<UiMessage>,
+    notice: Arc<OnceLock<nwg::NoticeSender>>,
+}
+
+impl UiSender {
+    fn send(&self, message: UiMessage) {
+        if self.sender.send(message).is_ok() {
+            if let Some(notice) = self.notice.get() {
+                notice.notice();
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct Controls {
+    window: nwg::Window,
+    icon: nwg::Icon,
+    tray_icon: nwg::Icon,
+    font: nwg::Font,
+    heading_font: nwg::Font,
+    hint_font: nwg::Font,
+    log_font: nwg::Font,
+
+    rule_heading: nwg::Label,
+    source_label: nwg::Label,
+    source_input: nwg::TextInput,
+    source_browse: nwg::Button,
+    target_label: nwg::Label,
+    target_input: nwg::TextInput,
+    target_browse: nwg::Button,
+    extensions_label: nwg::Label,
+    extensions_input: nwg::TextInput,
+    extensions_hint: nwg::Label,
+    add_button: nwg::Button,
+    cancel_button: nwg::Button,
+    remove_button: nwg::Button,
+
+    list_heading: nwg::Label,
+    rule_list: nwg::ListBox<String>,
+    list_hint: nwg::Label,
+
+    settings_heading: nwg::Label,
+    delay_label: nwg::Label,
+    delay_input: nwg::TextInput,
+    delay_unit: nwg::Label,
+    delay_save: nwg::Button,
+    auto_move_button: nwg::Button,
+    autostart_button: nwg::Button,
+    move_now_button: nwg::Button,
+    test_run_button: nwg::Button,
+    queue_button: nwg::Button,
+
+    log_heading: nwg::Label,
+    log_box: nwg::TextBox,
+    status_bar: nwg::StatusBar,
+
+    notice: nwg::Notice,
+    folder_dialog: nwg::FileDialog,
+    tray: RefCell<nwg::TrayNotification>,
+    tray_menu: nwg::Menu,
+    tray_open: nwg::MenuItem,
+    tray_quit: nwg::MenuItem,
+}
+
+struct Gui {
+    app: Arc<FileMoverApp>,
+    c: Controls,
+    messages: Receiver<UiMessage>,
+    sender: UiSender,
+    editing_index: Cell<Option<usize>>,
+    minimized: Cell<bool>,
+}
+
+pub fn run() -> Result<(), String> {
+    let (sender, messages) = mpsc::channel();
+    let sender = UiSender {
+        sender,
+        notice: Arc::default(),
+    };
+    let log_sender = sender.clone();
+    let log: LogFn = Arc::new(move |message| log_sender.send(UiMessage::Log(message.to_string())));
+
+    let app =
+        FileMoverApp::new(Arc::new(RegistryStore::from_env()), log).map_err(|e| e.to_string())?;
+
+    nwg::init().map_err(|e| e.to_string())?;
+    let controls = build_controls(&app).map_err(|e| e.to_string())?;
+    let _ = sender.notice.set(controls.notice.sender());
+
+    let gui = Rc::new(Gui {
+        app: Arc::new(app),
+        c: controls,
+        messages,
+        sender,
+        editing_index: Cell::new(None),
+        minimized: Cell::new(false),
+    });
+
+    gui.apply_tab_order();
+    gui.layout();
+    gui.update_rule_list();
+    gui.update_auto_move_button();
+    gui.update_autostart_button();
+    gui.drain_messages();
+
+    let weak = Rc::downgrade(&gui);
+    let handler = nwg::full_bind_event_handler(&gui.c.window.handle, move |event, data, handle| {
+        if let Some(gui) = weak.upgrade() {
+            gui.handle_event(event, &data, handle);
+        }
+    });
+
+    // Explorer broadcasts this message after a restart, when all tray icons are gone
+    let taskbar_created = unsafe { RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()) };
+    let weak = Rc::downgrade(&gui);
+    let raw_handler = nwg::bind_raw_event_handler(
+        &gui.c.window.handle,
+        RAW_HANDLER_ID,
+        move |_hwnd, message, _wparam, _lparam| {
+            if message == taskbar_created {
+                if let Some(gui) = weak.upgrade() {
+                    gui.restore_tray_icon();
+                }
+            }
+            None
+        },
+    )
+    .map_err(|e| e.to_string())?;
+
+    // Without rules there is nothing to do in the background, so the window opens for setup
+    if gui.app.rule_count() == 0 {
+        gui.show_window();
+    }
+
+    nwg::dispatch_thread_events();
+    nwg::unbind_event_handler(&handler);
+    let _ = nwg::unbind_raw_event_handler(&raw_handler);
+    Ok(())
+}
+
+fn build_controls(app: &FileMoverApp) -> Result<Controls, nwg::NwgError> {
+    let mut c = Controls::default();
+
+    let embedded = nwg::EmbedResource::load(None)?;
+    let missing_icon = || nwg::NwgError::resource_create("Application icon resource is missing");
+    c.icon = embedded.icon(1, None).ok_or_else(missing_icon)?;
+    let small = (16.0 * nwg::scale_factor()).round() as u32;
+    c.tray_icon = embedded
+        .icon(1, Some((small, small)))
+        .ok_or_else(missing_icon)?;
+
+    let font = |family: &str, size: u32, weight: u32, out: &mut nwg::Font| {
+        nwg::Font::builder()
+            .family(family)
+            .size(size)
+            .weight(weight)
+            .build(out)
+    };
+    font("Segoe UI", 16, 400, &mut c.font)?;
+    font("Segoe UI", 16, 700, &mut c.heading_font)?;
+    font("Segoe UI", 14, 400, &mut c.hint_font)?;
+    font("Consolas", 15, 400, &mut c.log_font)?;
+
+    nwg::Window::builder()
+        .title("FileMover")
+        .size(WINDOW_SIZE)
+        .center(true)
+        .icon(Some(&c.icon))
+        .flags(nwg::WindowFlags::MAIN_WINDOW)
+        .build(&mut c.window)?;
+
+    let label = |text: &str, font: &nwg::Font, out: &mut nwg::Label| {
+        nwg::Label::builder()
+            .parent(&c.window)
+            .text(text)
+            .font(Some(font))
+            .build(out)
+    };
+    label("Add Rule", &c.heading_font, &mut c.rule_heading)?;
+    label("Source Folder:", &c.font, &mut c.source_label)?;
+    label("Target Folder:", &c.font, &mut c.target_label)?;
+    label("File Extensions:", &c.font, &mut c.extensions_label)?;
+    label(
+        "Example: .pdf, .jpg or pdf, jpg",
+        &c.hint_font,
+        &mut c.extensions_hint,
+    )?;
+    label("Active Rules", &c.heading_font, &mut c.list_heading)?;
+    label(
+        "Tip: Double click a rule to edit its configuration safely.",
+        &c.hint_font,
+        &mut c.list_hint,
+    )?;
+    label(
+        "Settings and Actions",
+        &c.heading_font,
+        &mut c.settings_heading,
+    )?;
+    label("Wait Time:", &c.font, &mut c.delay_label)?;
+    label("Minutes", &c.font, &mut c.delay_unit)?;
+    label("Activity Log", &c.heading_font, &mut c.log_heading)?;
+
+    let input = |out: &mut nwg::TextInput| {
+        nwg::TextInput::builder()
+            .parent(&c.window)
+            .font(Some(&c.font))
+            .build(out)
+    };
+    input(&mut c.source_input)?;
+    input(&mut c.target_input)?;
+    input(&mut c.extensions_input)?;
+
+    nwg::TextInput::builder()
+        .parent(&c.window)
+        .font(Some(&c.font))
+        .text(&app.delay_minutes().to_string())
+        .limit(2)
+        .flags(
+            nwg::TextInputFlags::VISIBLE
+                | nwg::TextInputFlags::NUMBER
+                | nwg::TextInputFlags::TAB_STOP,
+        )
+        .build(&mut c.delay_input)?;
+
+    let button = |text: &str, out: &mut nwg::Button| {
+        nwg::Button::builder()
+            .parent(&c.window)
+            .text(text)
+            .font(Some(&c.font))
+            .build(out)
+    };
+    button("Browse...", &mut c.source_browse)?;
+    button("Browse...", &mut c.target_browse)?;
+    button("Add Rule", &mut c.add_button)?;
+    button("Cancel", &mut c.cancel_button)?;
+    button("Remove Selected", &mut c.remove_button)?;
+    button("Save", &mut c.delay_save)?;
+    button("AutoMove: ON", &mut c.auto_move_button)?;
+    button("Autostart: OFF", &mut c.autostart_button)?;
+    button("Move Now", &mut c.move_now_button)?;
+    button("Test Run", &mut c.test_run_button)?;
+    button("Show Waiting Files", &mut c.queue_button)?;
+    c.cancel_button.set_visible(false);
+
+    nwg::ListBox::builder()
+        .parent(&c.window)
+        .font(Some(&c.font))
+        .build(&mut c.rule_list)?;
+
+    nwg::TextBox::builder()
+        .parent(&c.window)
+        .font(Some(&c.log_font))
+        .readonly(true)
+        .limit(4_000_000)
+        .flags(
+            nwg::TextBoxFlags::VISIBLE
+                | nwg::TextBoxFlags::VSCROLL
+                | nwg::TextBoxFlags::AUTOVSCROLL
+                | nwg::TextBoxFlags::TAB_STOP,
+        )
+        .build(&mut c.log_box)?;
+
+    nwg::StatusBar::builder()
+        .parent(&c.window)
+        .font(Some(&c.font))
+        .text(&format!(
+            "Ready. Wait time: {} minute(s)",
+            app.delay_minutes()
+        ))
+        .build(&mut c.status_bar)?;
+
+    nwg::Notice::builder()
+        .parent(&c.window)
+        .build(&mut c.notice)?;
+
+    nwg::FileDialog::builder()
+        .title("Select Folder")
+        .action(nwg::FileDialogAction::OpenDirectory)
+        .build(&mut c.folder_dialog)?;
+
+    build_tray_icon(&c, &mut c.tray.borrow_mut())?;
+
+    nwg::Menu::builder()
+        .popup(true)
+        .parent(&c.window)
+        .build(&mut c.tray_menu)?;
+    nwg::MenuItem::builder()
+        .text("Open")
+        .parent(&c.tray_menu)
+        .build(&mut c.tray_open)?;
+    nwg::MenuItem::builder()
+        .text("Quit")
+        .parent(&c.tray_menu)
+        .build(&mut c.tray_quit)?;
+
+    Ok(c)
+}
+
+fn build_tray_icon(c: &Controls, tray: &mut nwg::TrayNotification) -> Result<(), nwg::NwgError> {
+    // Dropping the previous icon removes it from the shell, which must happen before the new one is added
+    *tray = nwg::TrayNotification::default();
+    nwg::TrayNotification::builder()
+        .parent(&c.window)
+        .icon(Some(&c.tray_icon))
+        .tip(Some("FileMover"))
+        .build(tray)
+}
+
+fn hwnd_of(handle: &nwg::ControlHandle) -> HWND {
+    handle.hwnd().expect("control is a window")
+}
+
+/// Positions a control in logical pixels, scaled to the screen DPI.
+fn place(handle: &nwg::ControlHandle, x: i32, y: i32, width: i32, height: i32) {
+    let scale = nwg::scale_factor();
+    let px = |value: i32| (f64::from(value) * scale).round() as i32;
+    unsafe {
+        SetWindowPos(
+            hwnd_of(handle),
+            std::ptr::null_mut(),
+            px(x),
+            px(y),
+            px(width.max(1)),
+            px(height.max(1)),
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+    }
+}
+
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+impl Gui {
+    /// Keyboard navigation follows the z-order, which does not match the creation order here.
+    fn apply_tab_order(&self) {
+        let c = &self.c;
+        let order = [
+            &c.source_input.handle,
+            &c.source_browse.handle,
+            &c.target_input.handle,
+            &c.target_browse.handle,
+            &c.extensions_input.handle,
+            &c.add_button.handle,
+            &c.cancel_button.handle,
+            &c.remove_button.handle,
+            &c.rule_list.handle,
+            &c.delay_input.handle,
+            &c.delay_save.handle,
+            &c.auto_move_button.handle,
+            &c.autostart_button.handle,
+            &c.move_now_button.handle,
+            &c.test_run_button.handle,
+            &c.queue_button.handle,
+            &c.log_box.handle,
+        ];
+        for handle in order {
+            unsafe {
+                SetWindowPos(
+                    hwnd_of(handle),
+                    HWND_BOTTOM,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+            }
+        }
+    }
+
+    fn layout(&self) {
+        const MARGIN: i32 = 12;
+        const LABEL_WIDTH: i32 = 104;
+        const SIDE_WIDTH: i32 = 190;
+        const CONTROL_HEIGHT: i32 = 24;
+        const BUTTON_HEIGHT: i32 = 28;
+        const HEADING_HEIGHT: i32 = 20;
+        const STATUS_HEIGHT: i32 = 24;
+
+        let c = &self.c;
+        let (width, height) = c.window.size();
+        let (width, height) = (width as i32, height as i32);
+        let content_width = width - 2 * MARGIN;
+        let input_x = MARGIN + LABEL_WIDTH + 6;
+        let side_x = (width - MARGIN - SIDE_WIDTH).max(input_x + 88);
+        let input_width = side_x - 8 - input_x;
+
+        let mut y = 8;
+        place(
+            &c.rule_heading.handle,
+            MARGIN,
+            y,
+            content_width,
+            HEADING_HEIGHT,
+        );
+        y += HEADING_HEIGHT + 6;
+
+        let rows = [
+            (
+                &c.source_label,
+                &c.source_input,
+                &c.source_browse.handle,
+                90,
+            ),
+            (
+                &c.target_label,
+                &c.target_input,
+                &c.target_browse.handle,
+                90,
+            ),
+            (
+                &c.extensions_label,
+                &c.extensions_input,
+                &c.extensions_hint.handle,
+                SIDE_WIDTH,
+            ),
+        ];
+        for (label, input, side, side_width) in rows {
+            place(&label.handle, MARGIN, y, LABEL_WIDTH, CONTROL_HEIGHT);
+            place(&input.handle, input_x, y, input_width, CONTROL_HEIGHT);
+            place(side, side_x, y, side_width, CONTROL_HEIGHT);
+            y += CONTROL_HEIGHT + 6;
+        }
+
+        y += 2;
+        let mut x = input_x;
+        place(&c.add_button.handle, x, y, 130, BUTTON_HEIGHT);
+        x += 138;
+        if self.editing_index.get().is_some() {
+            place(&c.cancel_button.handle, x, y, 90, BUTTON_HEIGHT);
+            x += 98;
+        }
+        place(&c.remove_button.handle, x, y, 130, BUTTON_HEIGHT);
+        y += BUTTON_HEIGHT + 14;
+
+        place(
+            &c.list_heading.handle,
+            MARGIN,
+            y,
+            content_width,
+            HEADING_HEIGHT,
+        );
+        y += HEADING_HEIGHT + 6;
+
+        let below_list = 4 + 18 + 12 + HEADING_HEIGHT + 6 + BUTTON_HEIGHT + 8 + BUTTON_HEIGHT + 14;
+        let below_log = 8 + STATUS_HEIGHT;
+        let flexible = height - y - below_list - HEADING_HEIGHT - 6 - below_log;
+        let list_height = (flexible / 3).max(40);
+        let log_height = (flexible - list_height).max(40);
+
+        place(&c.rule_list.handle, MARGIN, y, content_width, list_height);
+        y += list_height + 4;
+        place(&c.list_hint.handle, MARGIN, y, content_width, 18);
+        y += 18 + 12;
+
+        place(
+            &c.settings_heading.handle,
+            MARGIN,
+            y,
+            content_width,
+            HEADING_HEIGHT,
+        );
+        y += HEADING_HEIGHT + 6;
+
+        let text_y = y + (BUTTON_HEIGHT - CONTROL_HEIGHT) / 2;
+        place(&c.delay_label.handle, MARGIN, text_y, 70, CONTROL_HEIGHT);
+        place(
+            &c.delay_input.handle,
+            MARGIN + 72,
+            text_y,
+            44,
+            CONTROL_HEIGHT,
+        );
+        place(
+            &c.delay_unit.handle,
+            MARGIN + 122,
+            text_y,
+            54,
+            CONTROL_HEIGHT,
+        );
+        place(&c.delay_save.handle, MARGIN + 178, y, 70, BUTTON_HEIGHT);
+        place(
+            &c.auto_move_button.handle,
+            MARGIN + 272,
+            y,
+            140,
+            BUTTON_HEIGHT,
+        );
+        place(
+            &c.autostart_button.handle,
+            MARGIN + 420,
+            y,
+            140,
+            BUTTON_HEIGHT,
+        );
+        y += BUTTON_HEIGHT + 8;
+
+        place(&c.move_now_button.handle, MARGIN, y, 120, BUTTON_HEIGHT);
+        place(
+            &c.test_run_button.handle,
+            MARGIN + 128,
+            y,
+            120,
+            BUTTON_HEIGHT,
+        );
+        place(&c.queue_button.handle, MARGIN + 256, y, 156, BUTTON_HEIGHT);
+        y += BUTTON_HEIGHT + 14;
+
+        place(
+            &c.log_heading.handle,
+            MARGIN,
+            y,
+            content_width,
+            HEADING_HEIGHT,
+        );
+        y += HEADING_HEIGHT + 6;
+        place(&c.log_box.handle, MARGIN, y, content_width, log_height);
+    }
+
+    fn handle_event(&self, event: nwg::Event, data: &nwg::EventData, handle: nwg::ControlHandle) {
+        use nwg::Event as E;
+        let c = &self.c;
+
+        match event {
+            E::OnWindowClose if handle == c.window.handle => {
+                // Closing only hides the window, the application keeps running in the tray
+                if let nwg::EventData::OnWindowClose(close) = data {
+                    close.close(false);
+                }
+                self.hide_window();
+            }
+            E::OnResize | E::OnWindowMaximize if handle == c.window.handle => {
+                self.minimized.set(false);
+                self.layout();
+            }
+            E::OnWindowMinimize if handle == c.window.handle => self.minimized.set(true),
+            E::OnMinMaxInfo if handle == c.window.handle => {
+                if let nwg::EventData::OnMinMaxInfo(info) = data {
+                    info.set_min_size(WINDOW_SIZE.0 + 16, WINDOW_SIZE.1 + 39);
+                }
+            }
+            E::OnButtonClick => self.handle_click(handle),
+            E::OnListBoxDoubleClick if handle == c.rule_list.handle => self.edit_rule(),
+            E::OnNotice if handle == c.notice.handle => self.drain_messages(),
+            E::OnContextMenu if handle == c.tray.borrow().handle => {
+                let (x, y) = nwg::GlobalCursor::position();
+                c.tray_menu.popup(x, y);
+            }
+            E::OnMousePress(nwg::MousePressEvent::MousePressLeftUp)
+                if handle == c.tray.borrow().handle =>
+            {
+                self.show_window();
+            }
+            E::OnMenuItemSelected if handle == c.tray_open.handle => self.show_window(),
+            E::OnMenuItemSelected if handle == c.tray_quit.handle => self.quit(),
+            _ => {}
+        }
+    }
+
+    fn handle_click(&self, handle: nwg::ControlHandle) {
+        let c = &self.c;
+        if handle == c.source_browse.handle {
+            self.select_folder(&c.source_input);
+        } else if handle == c.target_browse.handle {
+            self.select_folder(&c.target_input);
+        } else if handle == c.add_button.handle {
+            self.save_or_add_rule();
+        } else if handle == c.cancel_button.handle {
+            self.cancel_edit();
+        } else if handle == c.remove_button.handle {
+            self.remove_rule();
+        } else if handle == c.delay_save.handle {
+            self.update_delay();
+        } else if handle == c.auto_move_button.handle {
+            self.toggle_auto_move();
+        } else if handle == c.autostart_button.handle {
+            self.toggle_autostart();
+        } else if handle == c.move_now_button.handle {
+            self.start_move(false);
+        } else if handle == c.test_run_button.handle {
+            self.start_move(true);
+        } else if handle == c.queue_button.handle {
+            self.show_queue();
+        }
+    }
+
+    fn set_status(&self, text: &str) {
+        self.c.status_bar.set_text(0, text);
+    }
+
+    fn append_log(&self, message: &str) {
+        let log_box = &self.c.log_box;
+        if log_box.len() > LOG_TRIM_THRESHOLD {
+            let text = log_box.text();
+            let keep_from = text.len() / 2;
+            let keep_from = text[keep_from..]
+                .find('\n')
+                .map_or(keep_from, |offset| keep_from + offset + 1);
+            log_box.set_text(&text[keep_from..]);
+        }
+
+        let hwnd = hwnd_of(&log_box.handle);
+        let line = wide(&format!("{message}\r\n"));
+        let end = log_box.len() as usize;
+        unsafe {
+            SendMessageW(hwnd, EM_SETSEL as u32, end, end as isize);
+            SendMessageW(hwnd, EM_REPLACESEL as u32, 0, line.as_ptr() as isize);
+        }
+        log_box.scroll_lastline();
+    }
+
+    fn drain_messages(&self) {
+        while let Ok(message) = self.messages.try_recv() {
+            match message {
+                UiMessage::Log(text) => self.append_log(&text),
+                UiMessage::MoveFinished { dry_run: true } => {
+                    self.c.test_run_button.set_enabled(true);
+                    self.set_status("Test run complete. Check Activity Log.");
+                }
+                UiMessage::MoveFinished { dry_run: false } => {
+                    self.c.move_now_button.set_enabled(true);
+                    self.set_status("Files moved immediately");
+                }
+            }
+        }
+    }
+
+    fn select_folder(&self, input: &nwg::TextInput) {
+        let dialog = &self.c.folder_dialog;
+        let current = input.text();
+        if Path::new(current.trim()).is_dir() {
+            let _ = dialog.set_default_folder(current.trim());
+        }
+        if !dialog.run(Some(&self.c.window)) {
+            return;
+        }
+        if let Ok(folder) = dialog.get_selected_item() {
+            input.set_text(&folder.to_string_lossy());
+        }
+    }
+
+    fn save_or_add_rule(&self) {
+        let c = &self.c;
+        let unquote = |text: String| text.trim().trim_matches(['\'', '"']).to_string();
+        let source = unquote(c.source_input.text());
+        let target = unquote(c.target_input.text());
+        let extensions: Vec<String> = c
+            .extensions_input
+            .text()
+            .split(',')
+            .map(|ext| ext.trim().to_string())
+            .filter(|ext| !ext.is_empty())
+            .collect();
+
+        if source.is_empty() || target.is_empty() || extensions.is_empty() {
+            self.set_status("Please fill in all rule fields");
+            return;
+        }
+        if is_same_folder(&source, &target) {
+            self.set_status("Source folder and target folder cannot be identical");
+            return;
+        }
+        if !Path::new(&source).exists() {
+            self.set_status("Source folder does not exist");
+            return;
+        }
+
+        let result = match self.editing_index.get() {
+            Some(index) => self
+                .app
+                .update_rule(index, &source, &target, &extensions)
+                .map(|()| {
+                    self.cancel_edit();
+                    format!("Updated rule: {source} -> {target}")
+                }),
+            None => self.app.add_rule(&source, &target, &extensions).map(|()| {
+                c.target_input.set_text("");
+                c.extensions_input.set_text("");
+                format!("Rule added: {source} -> {target}")
+            }),
+        };
+
+        match result {
+            Ok(status) => {
+                self.update_rule_list();
+                self.set_status(&status);
+            }
+            Err(e) => self.set_status(&format!("Error saving rule: {e}")),
+        }
+    }
+
+    /// Loads the selected rule into the form. The rule itself stays active until the edit is saved.
+    fn edit_rule(&self) {
+        let c = &self.c;
+        let Some(index) = c.rule_list.selection() else {
+            return;
+        };
+        let Some(rule) = self.app.get_rule(index) else {
+            return;
+        };
+
+        self.editing_index.set(Some(index));
+        c.source_input.set_text(&rule.source_folder);
+        c.target_input.set_text(&rule.target_folder);
+        c.extensions_input.set_text(&rule.extensions.join(", "));
+        c.rule_heading.set_text(&format!("Edit Rule {}", index + 1));
+        c.add_button.set_text("Save Changes");
+        c.cancel_button.set_visible(true);
+        self.layout();
+        self.set_status(&format!(
+            "Editing Rule {}. Click Save Changes to apply.",
+            index + 1
+        ));
+    }
+
+    fn cancel_edit(&self) {
+        let c = &self.c;
+        self.editing_index.set(None);
+        c.source_input.set_text("");
+        c.target_input.set_text("");
+        c.extensions_input.set_text("");
+        c.rule_heading.set_text("Add Rule");
+        c.add_button.set_text("Add Rule");
+        c.cancel_button.set_visible(false);
+        self.layout();
+        self.set_status("Editing cancelled");
+    }
+
+    fn remove_rule(&self) {
+        let Some(index) = self.c.rule_list.selection() else {
+            self.set_status("Please select a rule to remove");
+            return;
+        };
+
+        match self.app.remove_rule(index) {
+            Ok(_) => {
+                match self.editing_index.get() {
+                    Some(editing) if editing == index => self.cancel_edit(),
+                    Some(editing) if editing > index => {
+                        self.editing_index.set(Some(editing - 1));
+                        self.c
+                            .rule_heading
+                            .set_text(&format!("Edit Rule {editing}"));
+                    }
+                    _ => {}
+                }
+                self.update_rule_list();
+                self.set_status("Rule removed");
+            }
+            Err(e) => self.set_status(&format!("Error removing rule: {e}")),
+        }
+    }
+
+    /// Runs the move on a worker thread so the window stays responsive.
+    fn start_move(&self, dry_run: bool) {
+        if dry_run {
+            self.set_status("Running test check without moving files...");
+            self.c.test_run_button.set_enabled(false);
+        } else {
+            self.set_status("Moving matching files immediately...");
+            self.c.move_now_button.set_enabled(false);
+        }
+
+        let app = Arc::clone(&self.app);
+        let sender = self.sender.clone();
+        thread::spawn(move || {
+            app.move_now(dry_run);
+            sender.send(UiMessage::MoveFinished { dry_run });
+        });
+    }
+
+    fn update_delay(&self) {
+        match self.c.delay_input.text().trim().parse::<u32>() {
+            Ok(minutes) if (1..=60).contains(&minutes) => match self.app.update_delay(minutes) {
+                Ok(()) => self.set_status(&format!("Wait time updated to {minutes} minute(s)")),
+                Err(e) => self.set_status(&format!("Error updating delay: {e}")),
+            },
+            _ => self.set_status("Wait time must be between 1 and 60 minutes"),
+        }
+    }
+
+    fn toggle_auto_move(&self) {
+        match self.app.toggle_auto_move() {
+            Ok(true) => self.set_status("Automatic file moving enabled"),
+            Ok(false) => self.set_status("Automatic file moving paused"),
+            Err(e) => self.set_status(&format!("Error toggling auto-move: {e}")),
+        }
+        self.update_auto_move_button();
+    }
+
+    fn toggle_autostart(&self) {
+        if self.app.toggle_autostart() {
+            self.set_status("Windows autostart enabled");
+        } else {
+            self.set_status("Windows autostart disabled");
+        }
+        self.update_autostart_button();
+    }
+
+    fn update_auto_move_button(&self) {
+        let state = if self.app.is_auto_move_enabled() {
+            "ON"
+        } else {
+            "OFF"
+        };
+        self.c
+            .auto_move_button
+            .set_text(&format!("AutoMove: {state}"));
+    }
+
+    fn update_autostart_button(&self) {
+        let state = if self.app.is_autostart_enabled() {
+            "ON"
+        } else {
+            "OFF"
+        };
+        self.c
+            .autostart_button
+            .set_text(&format!("Autostart: {state}"));
+    }
+
+    fn show_queue(&self) {
+        let queue = self.app.get_queue_status();
+        if queue.is_empty() {
+            self.append_log("Queue is currently empty.");
+            return;
+        }
+
+        self.append_log("=== Files Waiting in Queue ===");
+        for item in &queue {
+            let retry_info = if item.retries > 0 {
+                format!(", retry {}", item.retries)
+            } else {
+                String::new()
+            };
+            self.append_log(&format!(
+                "  File: {} -> {} (in {}m {}s{retry_info})",
+                item.filename,
+                item.target_folder,
+                item.remaining_seconds / 60,
+                item.remaining_seconds % 60
+            ));
+        }
+        self.append_log(&format!("Total: {} file(s) waiting", queue.len()));
+    }
+
+    fn update_rule_list(&self) {
+        let items = self
+            .app
+            .get_all_rules()
+            .iter()
+            .enumerate()
+            .map(|(i, rule)| {
+                format!(
+                    "Rule {}: {} -> {} ({})",
+                    i + 1,
+                    rule.source_folder,
+                    rule.target_folder,
+                    rule.extensions.join(", ")
+                )
+            })
+            .collect();
+        self.c.rule_list.set_collection(items);
+    }
+
+    fn show_window(&self) {
+        let window = &self.c.window;
+        window.set_visible(true);
+        if self.minimized.get() {
+            window.restore();
+        }
+        unsafe {
+            SetForegroundWindow(hwnd_of(&window.handle));
+        }
+        self.update_autostart_button();
+    }
+
+    fn restore_tray_icon(&self) {
+        // The hidden window can only be reached through the tray icon
+        if let Ok(mut tray) = self.c.tray.try_borrow_mut() {
+            let _ = build_tray_icon(&self.c, &mut tray);
+        }
+    }
+
+    fn hide_window(&self) {
+        self.c.window.set_visible(false);
+    }
+
+    fn quit(&self) {
+        self.app.shutdown();
+        self.c.tray.borrow().set_visibility(false);
+        nwg::stop_thread_dispatch();
+    }
+}

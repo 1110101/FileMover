@@ -1,12 +1,11 @@
 version: 2
 updates:
-  # Enable version updates for pip
-  - package-ecosystem: "pip"
+  # Enable version updates for Cargo
+  - package-ecosystem: "cargo"
     directory: "/"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 10
     labels:
       - "dependencies"
-      - "python"
-
+      - "rust"
